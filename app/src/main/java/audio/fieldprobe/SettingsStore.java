@@ -3,38 +3,46 @@ package audio.fieldprobe;
 import android.content.*;
 
 final class SettingsStore {
-  static String encode(SpectralCurve c){
-    if(c==null) return null;
-    try{return android.util.Base64.encodeToString(c.bytes(),android.util.Base64.NO_WRAP);}
-    catch(java.io.IOException e){throw new IllegalStateException(e);}
+  static String encode(SpectralCurve c) {
+    if (c == null) return null;
+    try {
+      return android.util.Base64.encodeToString(c.bytes(), android.util.Base64.NO_WRAP);
+    } catch (java.io.IOException e) {
+      throw new IllegalStateException(e);
+    }
   }
-  static SpectralCurve decode(String s,SpectralCurve fallback){
-    if(s==null)return fallback;
-    try{return SpectralCurve.read(android.util.Base64.decode(s,android.util.Base64.DEFAULT));}
-    catch(IllegalArgumentException|java.io.IOException e){return fallback;}
+
+  static SpectralCurve decode(String s, SpectralCurve fallback) {
+    if (s == null) return fallback;
+    try {
+      return SpectralCurve.read(android.util.Base64.decode(s, android.util.Base64.DEFAULT));
+    } catch (IllegalArgumentException | java.io.IOException e) {
+      return fallback;
+    }
   }
+
   static void load(Context c, Processor.Settings s) {
     SharedPreferences p = c.getSharedPreferences("dsp-options", 0);
-    s.spectralGate=p.getBoolean("spectralGate",s.spectralGate);
-    s.compress=p.getBoolean("compress",s.compress);
-    s.stereoFilter=p.getBoolean("stereoFilter",s.stereoFilter);
-    s.fir=p.getBoolean("fir",s.fir);
-    s.analysisIn=p.getBoolean("analysisIn",s.analysisIn);
-    s.analysisOut=p.getBoolean("analysisOut",s.analysisOut);
-    s.lockHz=p.getBoolean("lockHz",s.lockHz);
-    s.requestFocus=p.getBoolean("requestFocus",s.requestFocus);
-    s.gateFloor=p.getInt("gateFloor",s.gateFloor);
-    s.ratio100=p.getInt("ratio100",s.ratio100);
-    s.startupDelay=p.getInt("startupDelay",s.startupDelay);
-    s.analysisFloor=p.getInt("analysisFloor",s.analysisFloor);
-    s.graphLow=p.getInt("graphLow",s.graphLow);
-    s.graphHigh=p.getInt("graphHigh",s.graphHigh);
-    s.eqLow=p.getInt("eqLow",s.eqLow);
-    s.eqHigh=p.getInt("eqHigh",s.eqHigh);
-    s.eq=decode(p.getString("eq",null),s.eq);
-    s.manualNoise=decode(p.getString("manualNoise",null),s.manualNoise);
-    s.gateCurve=decode(p.getString("gateCurve",null),s.gateCurve);
-    s.compCurve=decode(p.getString("compCurve",null),s.compCurve);
+    s.spectralGate = p.getBoolean("spectralGate", s.spectralGate);
+    s.compress = p.getBoolean("compress", s.compress);
+    s.stereoFilter = p.getBoolean("stereoFilter", s.stereoFilter);
+    s.fir = p.getBoolean("fir", s.fir);
+    s.analysisIn = p.getBoolean("analysisIn", s.analysisIn);
+    s.analysisOut = p.getBoolean("analysisOut", s.analysisOut);
+    s.lockHz = p.getBoolean("lockHz", s.lockHz);
+    s.requestFocus = p.getBoolean("requestFocus", s.requestFocus);
+    s.gateFloor = p.getInt("gateFloor", s.gateFloor);
+    s.ratio100 = p.getInt("ratio100", s.ratio100);
+    s.startupDelay = p.getInt("startupDelay", s.startupDelay);
+    s.analysisFloor = p.getInt("analysisFloor", s.analysisFloor);
+    s.graphLow = p.getInt("graphLow", s.graphLow);
+    s.graphHigh = p.getInt("graphHigh", s.graphHigh);
+    s.eqLow = p.getInt("eqLow", s.eqLow);
+    s.eqHigh = p.getInt("eqHigh", s.eqHigh);
+    s.eq = decode(p.getString("eq", null), s.eq);
+    s.manualNoise = decode(p.getString("manualNoise", null), s.manualNoise);
+    s.gateCurve = decode(p.getString("gateCurve", null), s.gateCurve);
+    s.compCurve = decode(p.getString("compCurve", null), s.compCurve);
     s.subtract = p.getBoolean("subtract", s.subtract);
     s.band = p.getBoolean("band", s.band);
     s.gate = p.getBoolean("gate", s.gate);
@@ -125,26 +133,26 @@ final class SettingsStore {
     p.putInt("viewWindow", s.viewWindow);
     p.putBoolean("autoWave", s.autoWave);
     p.putBoolean("logFreq", s.logFreq);
-    p.putBoolean("spectralGate",s.spectralGate);
-    p.putBoolean("compress",s.compress);
-    p.putBoolean("stereoFilter",s.stereoFilter);
-    p.putBoolean("fir",s.fir);
-    p.putBoolean("analysisIn",s.analysisIn);
-    p.putBoolean("analysisOut",s.analysisOut);
-    p.putBoolean("lockHz",s.lockHz);
-    p.putBoolean("requestFocus",s.requestFocus);
-    p.putInt("gateFloor",s.gateFloor);
-    p.putInt("ratio100",s.ratio100);
-    p.putInt("startupDelay",s.startupDelay);
-    p.putInt("analysisFloor",s.analysisFloor);
-    p.putInt("graphLow",s.graphLow);
-    p.putInt("graphHigh",s.graphHigh);
-    p.putInt("eqLow",s.eqLow);
-    p.putInt("eqHigh",s.eqHigh);
-    p.putString("eq",encode(s.eq));
-    p.putString("manualNoise",encode(s.manualNoise));
-    p.putString("gateCurve",encode(s.gateCurve));
-    p.putString("compCurve",encode(s.compCurve));
+    p.putBoolean("spectralGate", s.spectralGate);
+    p.putBoolean("compress", s.compress);
+    p.putBoolean("stereoFilter", s.stereoFilter);
+    p.putBoolean("fir", s.fir);
+    p.putBoolean("analysisIn", s.analysisIn);
+    p.putBoolean("analysisOut", s.analysisOut);
+    p.putBoolean("lockHz", s.lockHz);
+    p.putBoolean("requestFocus", s.requestFocus);
+    p.putInt("gateFloor", s.gateFloor);
+    p.putInt("ratio100", s.ratio100);
+    p.putInt("startupDelay", s.startupDelay);
+    p.putInt("analysisFloor", s.analysisFloor);
+    p.putInt("graphLow", s.graphLow);
+    p.putInt("graphHigh", s.graphHigh);
+    p.putInt("eqLow", s.eqLow);
+    p.putInt("eqHigh", s.eqHigh);
+    p.putString("eq", encode(s.eq));
+    p.putString("manualNoise", encode(s.manualNoise));
+    p.putString("gateCurve", encode(s.gateCurve));
+    p.putString("compCurve", encode(s.compCurve));
     p.apply();
   }
 }

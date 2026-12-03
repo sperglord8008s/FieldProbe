@@ -14,18 +14,21 @@ final class Processor {
     volatile int amount = 100, lower = 35, upper = 6000, threshold = -55;
     volatile int bass, mid, treble, gain;
     volatile boolean viewWave, spectralGate, compress, stereoFilter, fir;
-    volatile boolean analysisIn=true, analysisOut=true, lockHz, requestFocus=true;
-    volatile int gateFloor=-80, ratio100=200, startupDelay, analysisFloor=-90;
-    volatile int graphLow=-100, graphHigh=0, eqLow=-24, eqHigh=24;
+    volatile boolean analysisIn = true, analysisOut = true, lockHz, requestFocus = true;
+    volatile int gateFloor = -80, ratio100 = 200, startupDelay, analysisFloor = -90;
+    volatile int graphLow = -100, graphHigh = 0, eqLow = -24, eqHigh = 24;
     volatile SpectralCurve eq, manualNoise;
-    volatile SpectralCurve gateCurve=SpectralCurve.flat(-60), compCurve=SpectralCurve.flat(-24);
+    volatile SpectralCurve gateCurve = SpectralCurve.flat(-60), compCurve = SpectralCurve.flat(-24);
+
     SpectralCurve equalizer() {
-      SpectralCurve current=eq;
+      SpectralCurve current = eq;
       if (current != null) return current;
-      float[] values=new float[SpectralCurve.EQ_HZ.length];
-      for(int i=0;i<values.length;i++) values[i]=(float)eqDb(SpectralCurve.EQ_HZ[i],bass,mid,treble);
+      float[] values = new float[SpectralCurve.EQ_HZ.length];
+      for (int i = 0; i < values.length; i++)
+        values[i] = (float) eqDb(SpectralCurve.EQ_HZ[i], bass, mid, treble);
       return SpectralCurve.eq(values);
     }
+
     volatile int method = 0, memoryMs = 140, thresholdTenths = 15, kneeDb = 6;
     volatile boolean protectOnsets = true, trackNoise = false;
     volatile int trackSeconds = 20;
@@ -86,26 +89,48 @@ final class Processor {
   private final double[] rightHistory, rightReal, rightImag;
   private final double[] dynamics;
   private final boolean stereo;
+
   void publishProfile() {
-    float[] values=new float[B];
-    for(int k=0;k<B;k++) values[k]=(float)binDb(noise[k], k);
-    measured=new SpectralCurve(-120, values, new float[0], new float[0], 0, false);
+    float[] values = new float[B];
+    for (int k = 0; k < B; k++) values[k] = (float) binDb(noise[k], k);
+    measured = new SpectralCurve(-120, values, new float[0], new float[0], 0, false);
   }
-  private double reference(int k) { return k==0 || k==B-1 ? 2*reference : reference; }
-  double binDb(double mag,int k) { return 20*Math.log10(Math.max(1e-9,mag/reference(k))); }
-  private static double amplitude(double db) { return Math.pow(10, Math.max(-180,Math.min(48,db))/20); }
-  private void cacheLevels(SpectralCurve c,double[] bins) {
-    for(int k=0;k<B;k++) bins[k]=reference(k)*amplitude(c.at((double)k*RATE/N));
+
+  private double reference(int k) {
+    return k == 0 || k == B - 1 ? 2 * reference : reference;
   }
+
+  double binDb(double mag, int k) {
+    return 20 * Math.log10(Math.max(1e-9, mag / reference(k)));
+  }
+
+  private static double amplitude(double db) {
+    return Math.pow(10, Math.max(-180, Math.min(48, db)) / 20);
+  }
+
+  private void cacheLevels(SpectralCurve c, double[] bins) {
+    for (int k = 0; k < B; k++) bins[k] = reference(k) * amplitude(c.at((double) k * RATE / N));
+  }
+
   private void updateSpectralCurves() {
-    SpectralCurve noise=settings.manualNoise, gate=settings.gateCurve, comp=settings.compCurve;
-    if (noise!=oldNoise) {
-      if(noise!=null) cacheLevels(noise,noiseBins);
-      Arrays.fill(tracked,0); oldNoise=noise;
+    SpectralCurve noise = settings.manualNoise,
+        gate = settings.gateCurve,
+        comp = settings.compCurve;
+    if (noise != oldNoise) {
+      if (noise != null) cacheLevels(noise, noiseBins);
+      Arrays.fill(tracked, 0);
+      oldNoise = noise;
     }
-    if(settings.spectralGate && oldGate!=gate) {cacheLevels(gate,gateLevels); oldGate=gate;}
-    if(settings.compress && oldComp!=comp) {cacheLevels(comp,compLevels); oldComp=comp;}
+    if (settings.spectralGate && oldGate != gate) {
+      cacheLevels(gate, gateLevels);
+      oldGate = gate;
+    }
+    if (settings.compress && oldComp != comp) {
+      cacheLevels(comp, compLevels);
+      oldComp = comp;
+    }
   }
+
   private double gateGain = 1, amplifier = 1;
   private int oldBass = 999, oldMid, oldTreble, oldLower, oldUpper;
 
@@ -140,24 +165,30 @@ final class Processor {
     Arrays.fill(smoothed, 1);
     raw = new float[H];
     out = new float[H];
-    noiseBins=new double[B]; gateLevels=new double[B]; compLevels=new double[B];
-    gains=new double[B]; dynamics=new double[B]; Arrays.fill(dynamics,1);
-    stereo=s.stereoFilter;
-    rightHistory=stereo?new double[N]:null; rightReal=stereo?new double[N]:null; rightImag=stereo?new double[N]:null;
-    firBank=s.fir?new FirBank(this):null;
-    double windowSum=0;
+    noiseBins = new double[B];
+    gateLevels = new double[B];
+    compLevels = new double[B];
+    gains = new double[B];
+    dynamics = new double[B];
+    Arrays.fill(dynamics, 1);
+    stereo = s.stereoFilter;
+    rightHistory = stereo ? new double[N] : null;
+    rightReal = stereo ? new double[N] : null;
+    rightImag = stereo ? new double[N] : null;
+    firBank = s.fir ? new FirBank(this) : null;
+    double windowSum = 0;
     reversal = new int[N];
     for (int i = 0; i < N; i++) {
       window[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
       if (overlaps == 2) window[i] = Math.sqrt(window[i]);
-      windowSum+=window[i];
+      windowSum += window[i];
       reversal[i] = Integer.reverse(i) >>> (32 - Integer.numberOfTrailingZeros(N));
       if (i < N / 2) {
         cos[i] = Math.cos(2 * Math.PI * i / N);
         sin[i] = Math.sin(2 * Math.PI * i / N);
       }
     }
-    reference=windowSum/2;
+    reference = windowSum / 2;
   }
 
   void fft(double[] r, double[] v, boolean inverse) {
@@ -200,10 +231,14 @@ final class Processor {
   private void refreshCurve() {
     int lo = settings.band ? settings.lower : 0, hi = settings.band ? settings.upper : 0;
     int bass = settings.bass, mid = settings.mid, treble = settings.treble;
-    SpectralCurve eq=settings.eq;
-    if (eq==oldEq && bass == oldBass && mid == oldMid && treble == oldTreble && lo == oldLower && hi == oldUpper)
-      return;
-    oldEq=eq;
+    SpectralCurve eq = settings.eq;
+    if (eq == oldEq
+        && bass == oldBass
+        && mid == oldMid
+        && treble == oldTreble
+        && lo == oldLower
+        && hi == oldUpper) return;
+    oldEq = eq;
     oldBass = bass;
     oldMid = mid;
     oldTreble = treble;
@@ -211,21 +246,22 @@ final class Processor {
     oldUpper = hi;
     for (int i = 0; i < B; i++) {
       double f = Math.max(0.01, (double) i * RATE / N);
-      curve[i] = amplitude(eq==null ? eqDb(f,bass,mid,treble) : eq.at(f));
+      curve[i] = amplitude(eq == null ? eqDb(f, bass, mid, treble) : eq.at(f));
       if (lo > 0) curve[i] /= Math.sqrt((1 + Math.pow(lo / f, 4)) * (1 + Math.pow(f / hi, 4)));
     }
   }
 
   void process(short[] block) {
-    process(block,null);
+    process(block, null);
   }
 
   void process(short[] block, short[] right) {
     if (stereo) {
-      System.arraycopy(rightHistory,H,rightHistory,0,N-H);
-      for(int i=0;i<H;i++) rightHistory[N-H+i]=right==null?0:right[i]/32768.;
-      for(int i=0;i<N;i++) rightReal[i]=rightHistory[i]*window[i];
-      Arrays.fill(rightImag,0); fft(rightReal,rightImag,false);
+      System.arraycopy(rightHistory, H, rightHistory, 0, N - H);
+      for (int i = 0; i < H; i++) rightHistory[N - H + i] = right == null ? 0 : right[i] / 32768.;
+      for (int i = 0; i < N; i++) rightReal[i] = rightHistory[i] * window[i];
+      Arrays.fill(rightImag, 0);
+      fft(rightReal, rightImag, false);
     }
     System.arraycopy(history, H, history, 0, N - H);
     for (int i = 0; i < H; i++) {
@@ -238,8 +274,16 @@ final class Processor {
     refreshCurve();
     updateSpectralCurves();
     if (clearRequested) {
-      clearRequested=false; remaining=0; continuous=false; collecting=false; learnRequested=false;
-      profiled=false; measured=null; effective=null; Arrays.fill(noise,0); Arrays.fill(tracked,0);
+      clearRequested = false;
+      remaining = 0;
+      continuous = false;
+      collecting = false;
+      learnRequested = false;
+      profiled = false;
+      measured = null;
+      effective = null;
+      Arrays.fill(noise, 0);
+      Arrays.fill(tracked, 0);
       profileRevision++;
     }
     if (learnRequested || continuous && !collecting) {
@@ -248,23 +292,26 @@ final class Processor {
       Arrays.fill(meanLearn, 0);
       Arrays.fill(moment, 0);
       learningFrames = Math.max(1, (int) Math.ceil(settings.learnMs * .001 * RATE / H));
-      remaining = learningFrames; learnedCount=0; collecting=continuous;
+      remaining = learningFrames;
+      learnedCount = 0;
+      collecting = continuous;
       // The current FFT still contains older audio until a full window has arrived.
       learningWarmup = overlaps - 1;
     }
     boolean learning = remaining > 0 && learningWarmup == 0;
     if (learningWarmup > 0) learningWarmup--;
-    boolean freezing=collecting && !continuous;
+    boolean freezing = collecting && !continuous;
     if (learning) learnedCount++;
-    boolean manual=oldNoise!=null;
+    boolean manual = oldNoise != null;
     double strength = settings.subtract && (profiled || manual) ? settings.amount / 100.0 : 0;
     double memory = Math.exp(-1000.0 * H / (RATE * Math.max(.1, settings.memoryMs)));
     double follow = 1 - Math.exp(-H / (double) (RATE * settings.trackSeconds));
     double floor = Math.pow(10, -settings.depth / 20.0);
     double opening = 1 - Math.exp(-1000.0 * H / (RATE * Math.max(0.1, settings.openMs)));
     double closing = 1 - Math.exp(-1000.0 * H / (RATE * Math.max(0.1, settings.closeMs)));
-    boolean gate=settings.spectralGate, compress=settings.compress;
-    double gateFloor=amplitude(settings.gateFloor), exponent=100./Math.max(10,settings.ratio100)-1;
+    boolean gate = settings.spectralGate, compress = settings.compress;
+    double gateFloor = amplitude(settings.gateFloor),
+        exponent = 100. / Math.max(10, settings.ratio100) - 1;
     for (int i = 0; i < B; i++) {
       double mag = Math.sqrt(re[i] * re[i] + im[i] * im[i]);
       if (learning) {
@@ -274,8 +321,8 @@ final class Processor {
         moment[i] += delta * (db - meanLearn[i]);
       }
       double power = mag * mag;
-      double rms=manual?noiseBins[i]:noise[i];
-      double base = rms*rms;
+      double rms = manual ? noiseBins[i] : noise[i];
+      double base = rms * rms;
       if (!settings.trackNoise || tracked[i] <= 0) tracked[i] = base;
       else if ((profiled || manual) && !learning && power < 2.5 * tracked[i])
         tracked[i] =
@@ -284,8 +331,12 @@ final class Processor {
       else if (settings.method == 2) {
         double drift = 10 * Math.log10(Math.max(1e-20, tracked[i]) / Math.max(1e-20, base));
         double threshold =
-            (manual ? 20*Math.log10(Math.max(1e-12,rms)) : meanDb[i])
-                + (manual ? 1 : Math.max(1, stdDb[i])) * settings.thresholdTenths * .1
+            (manual
+                    ? (profiled && noise[i] > 1e-12
+                        ? meanDb[i] + 20 * Math.log10(Math.max(1e-12, rms) / noise[i])
+                        : 20 * Math.log10(Math.max(1e-12, rms)))
+                    : meanDb[i])
+                + (profiled ? Math.max(1, stdDb[i]) : 1) * settings.thresholdTenths * .1
                 + 20 * Math.log10(strength)
                 + drift;
         double t =
@@ -305,10 +356,10 @@ final class Processor {
         mask[i] = Math.max(floor, xi / (1 + xi));
       }
       priorPower[i] = power * mask[i] * mask[i];
-      double targetGain=gate && mag<gateLevels[i] ? gateFloor : 1;
-      if(compress && mag>compLevels[i])
-        targetGain*=Math.min(16,Math.pow(mag/compLevels[i],exponent));
-      dynamics[i]+=(targetGain-dynamics[i])*(targetGain>dynamics[i]?opening:closing);
+      double targetGain = gate && mag < gateLevels[i] ? gateFloor : 1;
+      if (compress && mag > compLevels[i])
+        targetGain *= Math.min(16, Math.pow(mag / compLevels[i], exponent));
+      dynamics[i] += (targetGain - dynamics[i]) * (targetGain > dynamics[i] ? opening : closing);
     }
     int radius = settings.smoothBins;
     for (int i = 0; i < B; i++) {
@@ -327,8 +378,8 @@ final class Processor {
       }
       smoothed[i] += (g - smoothed[i]) * (g > smoothed[i] ? opening : closing);
       double scale = curve[i] * smoothed[i] * dynamics[i];
-      if(stereo) scale*=Math.hypot(rightReal[i],rightImag[i])/reference(i);
-      gains[i]=scale;
+      if (stereo) scale *= Math.hypot(rightReal[i], rightImag[i]) / reference(i);
+      gains[i] = scale;
       re[i] *= scale;
       im[i] *= scale;
       if (i > 0 && i < N / 2) {
@@ -336,8 +387,8 @@ final class Processor {
         im[N - i] = -im[i];
       }
     }
-    boolean preview=collecting && learning && learnedCount % Math.max(1,RATE/(8*H))==0;
-    boolean finished=learning && (!collecting && --remaining==0 || freezing);
+    boolean preview = collecting && learning && learnedCount % Math.max(1, RATE / (8 * H)) == 0;
+    boolean finished = learning && (!collecting && --remaining == 0 || freezing);
     if (finished || preview) {
       for (int i = 0; i < B; i++) {
         noise[i] = Math.sqrt(sum[i] / learnedCount);
@@ -347,21 +398,25 @@ final class Processor {
       Arrays.fill(tracked, 0);
       profiled = true;
       publishProfile();
-      if(finished) { remaining=0; collecting=false; profileRevision++; }
+      if (finished) {
+        remaining = 0;
+        collecting = false;
+        profileRevision++;
+      }
     }
-    if (++snapshotHop>=Math.max(1,RATE/(8*H))) {
-      snapshotHop=0;
-      if(settings.trackNoise && strength>0) {
-        float[] db=new float[B];
-        for(int i=0;i<B;i++) db[i]=(float)binDb(Math.sqrt(tracked[i]),i);
-        effective=new SpectralCurve(-120,db,new float[0],new float[0],0,false);
-      } else effective=null;
+    if (++snapshotHop >= Math.max(1, RATE / (8 * H))) {
+      snapshotHop = 0;
+      if (settings.trackNoise && strength > 0) {
+        float[] db = new float[B];
+        for (int i = 0; i < B; i++) db[i] = (float) binDb(Math.sqrt(tracked[i]), i);
+        effective = new SpectralCurve(-120, db, new float[0], new float[0], 0, false);
+      } else effective = null;
     }
-    if(firBank!=null) firBank.apply(gains,block,overlap);
+    if (firBank != null) firBank.apply(gains, block, overlap);
     else {
-    fft(re, im, true);
-    for (int i = 0; i < N; i++)
-      overlap[i] += re[i] * window[i] / (overlaps == 2 ? 1 : overlaps * .375);
+      fft(re, im, true);
+      for (int i = 0; i < N; i++)
+        overlap[i] += re[i] * window[i] / (overlaps == 2 ? 1 : overlaps * .375);
     }
     biquads.configure(settings);
     for (int i = 0; i < H; i++) overlap[i] = biquads.apply(overlap[i]);

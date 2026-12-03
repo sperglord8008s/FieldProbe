@@ -26,49 +26,85 @@ final class Session implements Runnable {
   volatile String route = "Opening streams…";
   private int inputId = -1, outputId = -1;
   private volatile AtomicFile profile;
-  volatile String stackState="Opening", focusState="Not requested", recordStatus="";
+  volatile String stackState = "Opening", focusState = "Not requested", recordStatus = "";
   volatile boolean wantRecording;
   volatile WavTake recorder;
   private AudioFocusRequest focusRequest;
   private volatile boolean focusLost;
-  private final AudioManager.OnAudioFocusChangeListener focusListener=change->{
-    focusState=change>0?"Granted":"Lost ("+change+")";
-    focusLost=change<=0;
-  };
+  private final AudioManager.OnAudioFocusChangeListener focusListener =
+      change -> {
+        focusState = change > 0 ? "Granted" : "Lost (" + change + ")";
+        focusLost = change <= 0;
+      };
+
   private void acquireFocus(boolean sco) {
-    if (!dsp.settings.requestFocus) {focusState="Disabled";return;}
+    if (!dsp.settings.requestFocus) {
+      focusState = "Disabled";
+      return;
+    }
     int result;
-    if(Build.VERSION.SDK_INT>=26){
-      focusRequest=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(new AudioAttributes.Builder().setUsage(sco?AudioAttributes.USAGE_VOICE_COMMUNICATION:AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()).setOnAudioFocusChangeListener(focusListener,new Handler(Looper.getMainLooper())).build();
-      result=manager.requestAudioFocus(focusRequest);
-    }else result=manager.requestAudioFocus(focusListener,sco?AudioManager.STREAM_VOICE_CALL:AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN);
-    focusLost=result!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-    focusState=focusLost?"Denied · monitoring muted":"Granted";
+    if (Build.VERSION.SDK_INT >= 26) {
+      focusRequest =
+          new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+              .setAudioAttributes(
+                  new AudioAttributes.Builder()
+                      .setUsage(
+                          sco
+                              ? AudioAttributes.USAGE_VOICE_COMMUNICATION
+                              : AudioAttributes.USAGE_MEDIA)
+                      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                      .build())
+              .setOnAudioFocusChangeListener(focusListener, new Handler(Looper.getMainLooper()))
+              .build();
+      result = manager.requestAudioFocus(focusRequest);
+    } else
+      result =
+          manager.requestAudioFocus(
+              focusListener,
+              sco ? AudioManager.STREAM_VOICE_CALL : AudioManager.STREAM_MUSIC,
+              AudioManager.AUDIOFOCUS_GAIN);
+    focusLost = result != AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    focusState = focusLost ? "Denied · monitoring muted" : "Granted";
   }
 
   void clearNoise() {
-    if(running) {dsp.clearRequested=true; deleteSaved();}
-    else {dsp.measured=null;dsp.effective=null;dsp.profiled=false;deleteSaved();}
-  }
-  private void deleteSaved(){
-    AtomicFile target=profile;
-    if(target!=null) writer.execute(target::delete);
-  }
-  private void updateRecording(){
-    WavTake take=recorder;
-    if(take!=null && !take.isAlive()){
-      wantRecording=false; recordStatus=take.error==null?"WAV saved":take.error; recorder=null; return;
+    if (running) {
+      dsp.clearRequested = true;
+      deleteSaved();
+    } else {
+      dsp.measured = null;
+      dsp.effective = null;
+      dsp.profiled = false;
+      deleteSaved();
     }
-    if(wantRecording && take==null){
+  }
+
+  private void deleteSaved() {
+    AtomicFile target = profile;
+    if (target != null) writer.execute(target::delete);
+  }
+
+  private void updateRecording() {
+    WavTake take = recorder;
+    if (take != null && !take.isAlive()) {
+      wantRecording = false;
+      recordStatus = take.error == null ? "WAV saved" : take.error;
+      recorder = null;
+      return;
+    }
+    if (wantRecording && take == null) {
       try {
-        take=new WavTake(new File(context.getFilesDir(),"takes"),dsp.H);
-        recorder=take; take.start(); recordStatus="Recording";
-      }catch(IOException e){wantRecording=false; recordStatus=e.getMessage();}
+        take = new WavTake(new File(context.getFilesDir(), "takes"), dsp.H);
+        recorder = take;
+        take.start();
+        recordStatus = "Recording";
+      } catch (IOException e) {
+        wantRecording = false;
+        recordStatus = e.getMessage();
+      }
     }
-    if(take!=null){
-      if(wantRecording) take.offer(dsp.raw,dsp.out);
+    if (take != null) {
+      if (wantRecording) take.offer(dsp.raw, dsp.out);
       else take.finishTake();
     }
   }
@@ -116,7 +152,11 @@ final class Session implements Runnable {
         new AtomicFile(
             new File(context.getFilesDir(), "profile-" + Integer.toHexString(key.hashCode())));
     // Observe all completed writes/deletes from the preceding session before loading its profile.
-    try {writer.submit(()->{}).get();} catch(Exception e){throw new IOException("Profile storage unavailable",e);}
+    try {
+      writer.submit(() -> {}).get();
+    } catch (Exception e) {
+      throw new IOException("Profile storage unavailable", e);
+    }
     try (DataInputStream data = new DataInputStream(profile.openRead())) {
       for (int k = 0; k < dsp.B; k++) {
         dsp.noise[k] = data.readDouble();
@@ -126,7 +166,8 @@ final class Session implements Runnable {
           throw new IOException();
         if (!Double.isFinite(dsp.noise[k]) || dsp.noise[k] < 0) throw new IOException();
       }
-      dsp.profiled = true; dsp.publishProfile();
+      dsp.profiled = true;
+      dsp.publishProfile();
     } catch (IOException e) {
       Arrays.fill(dsp.noise, 0);
     }
@@ -220,20 +261,21 @@ final class Session implements Runnable {
         source = MediaRecorder.AudioSource.UNPROCESSED;
       if (sco) source = MediaRecorder.AudioSource.VOICE_COMMUNICATION;
       int rate = Processor.RATE, pcm = AudioFormat.ENCODING_PCM_16BIT;
-      boolean stereo=dsp.settings.stereoFilter;
-      int inputMask=stereo?AudioFormat.CHANNEL_IN_STEREO:AudioFormat.CHANNEL_IN_MONO;
-      int ib=AudioRecord.getMinBufferSize(rate,inputMask,pcm);
+      boolean stereo = dsp.settings.stereoFilter;
+      int inputMask = stereo ? AudioFormat.CHANNEL_IN_STEREO : AudioFormat.CHANNEL_IN_MONO;
+      int ib = AudioRecord.getMinBufferSize(rate, inputMask, pcm);
       int ob = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, pcm);
-      if (ib <= 0 || ob <= 0) throw new IOException("48 kHz PCM unavailable for the requested channel count");
+      if (ib <= 0 || ob <= 0)
+        throw new IOException("48 kHz PCM unavailable for the requested channel count");
       rec = new AudioRecord(source, rate, inputMask, pcm, Math.max(ib * 2, 8192));
-      if(rec.getState()!=AudioRecord.STATE_INITIALIZED || stereo && rec.getChannelCount()!=2)
+      if (rec.getState() != AudioRecord.STATE_INITIALIZED || stereo && rec.getChannelCount() != 2)
         throw new IOException("Requested capture format unavailable");
-      if(input!=null && !rec.setPreferredDevice(input)) throw new IOException("Input rejected");
+      if (input != null && !rec.setPreferredDevice(input)) throw new IOException("Input rejected");
       rec.startRecording();
-      stackState="Capture started · waiting for playback";
-      long openAt=SystemClock.elapsedRealtime()+dsp.settings.startupDelay;
-      while(running && SystemClock.elapsedRealtime()<openAt) SystemClock.sleep(10);
-      if(!running) return;
+      stackState = "Capture started · waiting for playback";
+      long openAt = SystemClock.elapsedRealtime() + dsp.settings.startupDelay;
+      while (running && SystemClock.elapsedRealtime() < openAt) SystemClock.sleep(10);
+      if (!running) return;
       AudioFormat format =
           new AudioFormat.Builder()
               .setSampleRate(rate)
@@ -261,12 +303,30 @@ final class Session implements Runnable {
       if (output != null && !track.setPreferredDevice(output))
         throw new IOException("Output rejected");
       short[] samples = new short[dsp.H], playback = new short[dsp.H];
-      short[] capture=stereo?new short[2*dsp.H]:samples, right=stereo?new short[dsp.H]:null;
+      short[] capture = stereo ? new short[2 * dsp.H] : samples,
+          right = stereo ? new short[dsp.H] : null;
       track.play();
-      stackState="AudioRecord session "+rec.getAudioSessionId()+" · source "+rec.getAudioSource()
-        +" · "+rec.getChannelCount()+" ch · "+rec.getSampleRate()+" Hz · buffer "+rec.getBufferSizeInFrames()+" frames"
-        +"\nAudioTrack session "+track.getAudioSessionId()+" · "+track.getChannelCount()+" ch · "+track.getSampleRate()
-        +" Hz · buffer "+track.getBufferSizeInFrames()+" frames · PCM16";
+      stackState =
+          "AudioRecord session "
+              + rec.getAudioSessionId()
+              + " · source "
+              + rec.getAudioSource()
+              + " · "
+              + rec.getChannelCount()
+              + " ch · "
+              + rec.getSampleRate()
+              + " Hz · buffer "
+              + rec.getBufferSizeInFrames()
+              + " frames"
+              + "\nAudioTrack session "
+              + track.getAudioSessionId()
+              + " · "
+              + track.getChannelCount()
+              + " ch · "
+              + track.getSampleRate()
+              + " Hz · buffer "
+              + track.getBufferSizeInFrames()
+              + " frames · PCM16";
       long started = SystemClock.elapsedRealtime();
       double dry = 0, wet = 0;
       while (running) {
@@ -291,12 +351,17 @@ final class Session implements Runnable {
                 && (output == null || output.getId() == out.getId());
         if (ready || inputId != -1 || SystemClock.elapsedRealtime() - started > 3500)
           checkRoute(in, out);
-        if(stereo) for(int i=0;i<samples.length;i++){samples[i]=capture[2*i];right[i]=capture[2*i+1];}
-        int previous=dsp.profileRevision;
+        if (stereo)
+          for (int i = 0; i < samples.length; i++) {
+            samples[i] = capture[2 * i];
+            right[i] = capture[2 * i + 1];
+          }
+        int previous = dsp.profileRevision;
         long workStart = System.nanoTime();
-        dsp.process(samples,right);
-        if(previous!=dsp.profileRevision && profile!=null) {
-          if(dsp.profiled) save(); else deleteSaved();
+        dsp.process(samples, right);
+        if (previous != dsp.profileRevision && profile != null) {
+          if (dsp.profiled) save();
+          else deleteSaved();
         }
         updateRecording();
         display.offer(dsp.raw, dsp.out);
@@ -333,11 +398,21 @@ final class Session implements Runnable {
           "Stopped · " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
     } finally {
       running = false;
-      if(dsp.clearRequested){dsp.clearRequested=false;dsp.measured=null;dsp.effective=null;dsp.profiled=false;deleteSaved();}
-      if(recorder!=null){
+      if (dsp.clearRequested) {
+        dsp.clearRequested = false;
+        dsp.measured = null;
+        dsp.effective = null;
+        dsp.profiled = false;
+        deleteSaved();
+      }
+      if (recorder != null) {
         recorder.finishTake();
-        try {recorder.join();} catch(InterruptedException e){Thread.currentThread().interrupt();}
-        recordStatus=recorder.error==null?"WAV saved":recorder.error;
+        try {
+          recorder.join();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        recordStatus = recorder.error == null ? "WAV saved" : recorder.error;
       }
       if (display != null) display.finish();
       if (track != null) {
@@ -362,10 +437,13 @@ final class Session implements Runnable {
         } catch (RuntimeException ignored) {
         }
       }
-      if(focusRequest!=null && Build.VERSION.SDK_INT>=26) manager.abandonAudioFocusRequest(focusRequest);
-      else if(!"Disabled".equals(focusState) && !"Not requested".equals(focusState)) manager.abandonAudioFocus(focusListener);
-      stackState="Streams released"; focusState="Released";
-      listener.ended(this, recordStatus.isEmpty()?result:result+" · "+recordStatus);
+      if (focusRequest != null && Build.VERSION.SDK_INT >= 26)
+        manager.abandonAudioFocusRequest(focusRequest);
+      else if (!"Disabled".equals(focusState) && !"Not requested".equals(focusState))
+        manager.abandonAudioFocus(focusListener);
+      stackState = "Streams released";
+      focusState = "Released";
+      listener.ended(this, recordStatus.isEmpty() ? result : result + " · " + recordStatus);
     }
   }
 }
