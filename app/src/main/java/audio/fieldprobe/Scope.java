@@ -6,10 +6,13 @@ import android.view.View;
 import java.util.Arrays;
 
 final class Scope {
-  private static final int ROWS = 256, COLS = 384, POINTS = 256;
+  private static final int HISTORY = 256, POINTS = 256;
+  private int bands=256;
   private final Bitmap[] maps = new Bitmap[2];
-  private final float[][] hist = new float[2][24576], peaks = new float[2][2 * POINTS];
-  private final int[] palette = new int[256], column = new int[ROWS], bins = new int[ROWS + 1];
+  private float[][] hist = new float[2][24576];
+  private final float[][] peaks = new float[2][2 * POINTS];
+  private final int[] palette = new int[256];
+  private int[] column = new int[bands], bins = new int[bands+1];
   private double[] r, v, window;
   private int n, oldWindow = -1, oldPalette = -1, oldRange = -1, oldHistory = -1, lo, hi;
   private boolean oldLog;
@@ -18,16 +21,16 @@ final class Scope {
   private float autoFps = 45;
   private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
   final Panel before, after;
-  final Equalizer eq;
+  CurveEditor compact, enlarged;
+  volatile Processor processor;
   final Processor.Settings settings;
-  private final float[][] spectrum = new float[2][ROWS];
+  private float[][] spectrum = new float[2][bands];
   boolean waveform;
-  private float cursor = 1;
+  private float cursor;
   private final float density;
   private static final int GOLD = 0xffffc53f,
       GRID = 0xff2c373c,
-      TYPE = 0xffb7c0c2,
-      CORAL = 0xffff806b;
+      TYPE = 0xffb7c0c2;
   private static final int[] HZ = {100, 1000, 10000};
   private int head;
   private float waveformRange = 1;
@@ -37,13 +40,15 @@ final class Scope {
     density = c.getResources().getDisplayMetrics().density;
     before = new Panel(c, 0);
     after = new Panel(c, 1);
-    eq = new Equalizer(c);
-    for (int j = 0; j < 2; j++) maps[j] = Bitmap.createBitmap(COLS, ROWS, Bitmap.Config.ARGB_8888);
+
+    for (int j = 0; j < 2; j++) maps[j] = Bitmap.createBitmap(bands, HISTORY, Bitmap.Config.ARGB_8888);
     reset();
   }
 
   synchronized void configure(Processor dsp) {
+    processor=dsp;
     n = dsp.N;
+    hist=new float[2][Math.max(24576,n)];
     r = new double[n];
     v = new double[n];
     window = new double[n];
@@ -56,6 +61,12 @@ final class Scope {
   }
 
   private void updateMapping() {
+    int wanted=Math.max(128,Math.min(1536,before.getWidth()-(int)dp(40)));
+    if(wanted!=bands){
+      bands=wanted; bins=new int[bands+1]; column=new int[bands]; spectrum=new float[2][bands];
+      for(int j=0;j<2;j++) maps[j]=Bitmap.createBitmap(bands,HISTORY,Bitmap.Config.ARGB_8888);
+      oldRange=-1;
+    }
     if (oldWindow != settings.viewWindow) {
       reference = 0;
       oldWindow = settings.viewWindow;
@@ -86,14 +97,14 @@ final class Scope {
     oldRange = settings.dbRange;
     oldHistory = settings.historySec;
     drawnPalette = oldPalette;
-    for (int i = 0; i <= ROWS; i++) {
-      double frac = i / (double) ROWS,
+    for (int i = 0; i <= bands; i++) {
+      double frac = i / (double) bands,
           f = oldLog ? lo * Math.pow(hi / (double) lo, frac) : lo + (hi - lo) * frac;
       bins[i] = Math.min(n / 2, (int) Math.round(f * n / Processor.RATE));
     }
     for (Bitmap map : maps) map.eraseColor(palette[0]);
     head = 0;
-    drawColumn = lastPacket * COLS / ((long) Processor.RATE * settings.historySec);
+    drawColumn = lastPacket * HISTORY / ((long) Processor.RATE * settings.historySec);
   }
 
   private int drawnPalette = -1;
@@ -135,13 +146,13 @@ final class Scope {
     if (gap) {
       for (Bitmap map : maps) map.eraseColor(palette[0]);
       head = 0;
-      drawColumn = clock * COLS / ((long) Processor.RATE * settings.historySec);
+      drawColumn = clock * HISTORY / ((long) Processor.RATE * settings.historySec);
     }
     if (settings.updateHz == 0) autoFps = Math.max(8, Math.min(60, autoFps + (behind ? -3 : .06f)));
     double fps = settings.updateHz == 0 ? autoFps : settings.updateHz;
     boolean draw = clock - lastPaint >= Processor.RATE / fps;
-    long nextColumn = clock * COLS / ((long) Processor.RATE * settings.historySec);
-    int advance = (int) Math.min(COLS, Math.max(0, nextColumn - drawColumn));
+    long nextColumn = clock * HISTORY / ((long) Processor.RATE * settings.historySec);
+    int advance = (int) Math.min(HISTORY, Math.max(0, nextColumn - drawColumn));
     int samples =
         Math.max(POINTS, Math.min(hist[0].length, (int) (settings.waveMs * .001 * Processor.RATE)));
     for (int j = 0; j < 2; j++) {
@@ -153,17 +164,17 @@ final class Scope {
       for (int i = 0; i < n; i++) r[i] = h[h.length - n + i] * window[i];
       Arrays.fill(v, 0);
       dsp.fft(r, v, false);
-      for (int y = 0; y < ROWS; y++) {
+      for (int y = 0; y < bands; y++) {
         double power = 1e-20;
         for (int k = bins[y]; k <= Math.max(bins[y], bins[y + 1] - 1); k++)
           power = Math.max(power, r[k] * r[k] + v[k] * v[k]);
         double db = 10 * Math.log10(power / (reference * reference));
-        spectrum[j][y] = (float) Math.max(-settings.dbRange, Math.min(0, db));
-        column[ROWS - 1 - y] =
+        spectrum[j][y] = (float) Math.max(-180, Math.min(0, db));
+        column[y] =
             palette[(int) Math.max(0, Math.min(255, (db / settings.dbRange + 1) * 255))];
       }
       for (int dx = 0; dx < advance; dx++)
-        maps[j].setPixels(column, 0, 1, (head + dx) % COLS, 0, 1, ROWS);
+        maps[j].setPixels(column, 0, bands, 0, (head-1-dx+HISTORY*2)%HISTORY, bands, 1);
       for (int x = 0; x < POINTS; x++) {
         float low = 1, high = -1;
         for (int k = x * samples / POINTS; k < (x + 1) * samples / POINTS; k++) {
@@ -185,7 +196,7 @@ final class Scope {
               : (float) Math.pow(10, -settings.waveDb / 20.);
       lastPaint = clock;
       drawColumn = nextColumn;
-      head = (head + advance) % COLS;
+      head = (head - advance + HISTORY) % HISTORY;
       redraw();
     }
   }
@@ -193,7 +204,8 @@ final class Scope {
   void redraw() {
     before.postInvalidateOnAnimation();
     after.postInvalidateOnAnimation();
-    if (eq.isShown()) eq.postInvalidateOnAnimation();
+    if (compact!=null) compact.postInvalidateOnAnimation();
+    if (enlarged!=null) enlarged.postInvalidateOnAnimation();
   }
 
   private float dp(float n) {
@@ -204,10 +216,6 @@ final class Scope {
     double low = settings.minHz, high = Math.max(low + 1, settings.maxHz);
     return (float)
         (settings.logFreq ? Math.log(f / low) / Math.log(high / low) : (f - low) / (high - low));
-  }
-
-  private float unit(double hz) {
-    return (float) (Math.log(hz / 20) / Math.log(1200));
   }
 
   private void word(Canvas c, String text, float x, float y, int color, float size) {
@@ -227,12 +235,12 @@ final class Scope {
   private void trace(Canvas c, int j, float l, float t, float w, float h, int color) {
     p.setColor(color);
     p.setStrokeWidth(dp(1.1f));
-    for (int i = 1; i < ROWS; i++)
+    for (int i = 1; i < bands; i++)
       c.drawLine(
-          l + w * (i - 1) / (ROWS - 1),
-          t - h * spectrum[j][i - 1] / settings.dbRange,
-          l + w * i / (ROWS - 1),
-          t - h * spectrum[j][i] / settings.dbRange,
+          l + w * (i - 1) / (bands - 1),
+          t - h * Math.max(-settings.dbRange,spectrum[j][i - 1]) / settings.dbRange,
+          l + w * i / (bands - 1),
+          t - h * Math.max(-settings.dbRange,spectrum[j][i]) / settings.dbRange,
           p);
     p.setStrokeWidth(1);
   }
@@ -250,12 +258,16 @@ final class Scope {
     public boolean onTouchEvent(android.view.MotionEvent e) {
       if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN
           || e.getActionMasked() == android.view.MotionEvent.ACTION_MOVE) {
-        float l = dp(34);
-        cursor = Math.max(0, Math.min(1, (e.getX() - l) / Math.max(1, getWidth() - l - dp(5))));
+        float avail=getHeight()-dp(30), chart=avail*.33f, fall=avail-chart;
+        float top=channel==0?chart+dp(17):dp(2);
+        if(e.getActionMasked()==android.view.MotionEvent.ACTION_DOWN && (e.getY()<top || e.getY()>top+fall)) return false;
+        getParent().requestDisallowInterceptTouchEvent(true);
+        cursor=Math.max(0,Math.min(1,(e.getY()-top)/Math.max(1,fall)));
         redraw();
         return true;
       }
       if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) {
+        getParent().requestDisallowInterceptTouchEvent(false);
         performClick();
         return true;
       }
@@ -317,133 +329,21 @@ final class Scope {
         }
         p.setColor(-1);
         p.setFilterBitmap(true);
-        float split = l + (COLS - head) * w / COLS;
-        c.drawBitmap(
-            maps[channel],
-            new Rect(head, 0, COLS, ROWS),
-            new RectF(l, waterTop, split, waterTop + fall),
-            p);
-        if (head > 0)
-          c.drawBitmap(
-              maps[channel],
-              new Rect(0, 0, head, ROWS),
-              new RectF(split, waterTop, l + w, waterTop + fall),
-              p);
-        for (int f : HZ)
-          if (shown(f) >= 0 && shown(f) <= 1)
-            word(
-                c,
-                f == 100 ? "100" : f == 1000 ? "1k" : "10k",
-                dp(6),
-                waterTop + fall * (1 - shown(f)) + dp(3),
-                TYPE,
-                9);
-        p.setColor(0x998da9ad);
-        float cx = l + w * cursor;
-        c.drawLine(cx, waterTop, cx, waterTop + fall, p);
-        for (int i = 0; i < 5; i++)
-          word(
-              c,
-              (i == 4 ? "0" : "−" + (settings.historySec * (4 - i) / 4f)) + " s",
-              l + w * i / 4 - dp(i == 4 ? 12 : 5),
-              waterTop + fall + dp(10),
-              TYPE,
-              9);
+        float split=waterTop+fall*(HISTORY-head)/HISTORY;
+        c.drawBitmap(maps[channel],new Rect(0,head,bands,HISTORY),new RectF(l,waterTop,l+w,split),p);
+        if(head>0) c.drawBitmap(maps[channel],new Rect(0,0,bands,head),new RectF(l,split,l+w,waterTop+fall),p);
+        for(int f:HZ) if(shown(f)>=0 && shown(f)<=1)
+          word(c,f==100?"100 Hz":f/1000+"k",l+w*shown(f)-dp(8),waterTop+fall+dp(10),TYPE,9);
+        float cy=waterTop+cursor*fall;
+        p.setColor(0x99b4c8cc); c.drawLine(l,cy,l+w,cy,p);
+        word(c,"0 s",dp(4),waterTop+dp(8),TYPE,9);
+        word(c,"−"+settings.historySec+" s",dp(2),waterTop+fall,TYPE,9);
       }
     }
   }
 
-  final class Equalizer extends View {
-    private int band;
-
-    Equalizer(Context c) {
-      super(c);
-      setContentDescription("Three band EQ. Drag a handle vertically or use Filters for sliders.");
-    }
-
-    private int gain(int b) {
-      return b == 0 ? settings.bass : b == 1 ? settings.mid : settings.treble;
-    }
-
-    private final int[] anchors = {60, 800, 10000};
-
-    @Override
-    public boolean onTouchEvent(android.view.MotionEvent e) {
-      float left = dp(32), w = getWidth() - left - dp(8), top = dp(6), h = getHeight() - dp(22);
-      if (h <= 0 || w <= 0) return false;
-      int action = e.getActionMasked();
-      if (action == android.view.MotionEvent.ACTION_DOWN) {
-        float dist = Float.MAX_VALUE;
-        for (int i = 0; i < 3; i++) {
-          float d = Math.abs(e.getX() - left - w * unit(anchors[i]));
-          if (d < dist) {
-            dist = d;
-            band = i;
-          }
-        }
-        getParent().requestDisallowInterceptTouchEvent(true);
-      } else if (action == android.view.MotionEvent.ACTION_UP
-          || action == android.view.MotionEvent.ACTION_CANCEL) {
-        getParent().requestDisallowInterceptTouchEvent(false);
-        if (action == android.view.MotionEvent.ACTION_UP) performClick();
-        return true;
-      } else if (action != android.view.MotionEvent.ACTION_MOVE) return false;
-      int value = Math.max(-15, Math.min(15, Math.round(18 - 36 * (e.getY() - top) / h)));
-      if (band == 0) settings.bass = value;
-      else if (band == 1) settings.mid = value;
-      else settings.treble = value;
-      invalidate();
-      return true;
-    }
-
-    @Override
-    public boolean performClick() {
-      return super.performClick();
-    }
-
-    @Override
-    protected void onDraw(Canvas c) {
-      synchronized (Scope.this) {
-        float x = dp(32), y = dp(6), w = getWidth() - x - dp(8), h = getHeight() - dp(22);
-        if (h < 1 || w < 1) return;
-        grid(c, x, y, w, h, 4);
-        if (settings.logFreq && settings.minHz == 20 && settings.maxHz == 24000)
-          trace(c, 0, x, y, w, h, 0x888b794b);
-        if (settings.logFreq && settings.minHz == 20 && settings.maxHz == 24000)
-          trace(c, 1, x, y, w, h, 0xb8ffbf43);
-        p.setStrokeWidth(dp(1.7f));
-        p.setColor(CORAL);
-        float last = 0;
-        for (int i = 0; i < 120; i++) {
-          double f = 20 * Math.pow(1200, i / 119.0);
-          float py =
-              y
-                  + (18 - (float) Processor.eqDb(f, settings.bass, settings.mid, settings.treble))
-                      * h
-                      / 36;
-          if (i > 0) c.drawLine(x + w * (i - 1) / 119, last, x + w * i / 119, py, p);
-          last = py;
-        }
-        p.setStrokeWidth(1);
-        for (int i = 0; i < 3; i++) {
-          float fx = x + w * unit(anchors[i]), fy = y + (18 - gain(i)) * h / 36;
-          p.setColor(CORAL);
-          c.drawCircle(fx, fy, dp(3.8f), p);
-          p.setColor(0xfffdf1dd);
-          c.drawCircle(fx, fy, dp(2.4f), p);
-        }
-        word(c, "+18", dp(3), y + dp(8), TYPE, 9);
-        word(c, "0", dp(13), y + h / 2 + dp(3), TYPE, 9);
-        word(c, "−18", dp(3), y + h, TYPE, 9);
-        for (int f : HZ)
-          word(
-              c,
-              f == 100 ? "100 Hz" : f / 1000 + " kHz",
-              x + w * unit(f) - dp(10),
-              y + h + dp(10),
-              TYPE,
-              9);
-      }
-    }
+  synchronized float analysis(int channel,double hz) {
+    int i=Math.round((bands-1)*shown(hz));
+    return i<0 || i>=bands ? -180 : spectrum[channel][i];
   }
 }

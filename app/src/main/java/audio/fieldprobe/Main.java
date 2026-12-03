@@ -19,15 +19,23 @@ public class Main extends Activity {
   final Handler handler = new Handler(Looper.getMainLooper());
   private AudioDeviceInfo input, output;
   private Session session;
-  private Scope scope;
+  Scope scope;
+  static final String[] TARGETS={"Noise print","Equalizer","Spectral gate","Compressor"};
+  int target, editTool=1;
+  private Session previousSession;
+  private final SpectralCurve[] undo=new SpectralCurve[4];
+  private final boolean[] canUndo=new boolean[4];
+  private Button record, targetButton;
+  private Switch subtraction;
+  private CaptureFiles files;
+  private AlertDialog filtersDialog;
+  private static final SpectralCurve EMPTY_NOISE=SpectralCurve.flat(-110);
   private TextView status, profile;
   private Button start, learn;
-  private LinearLayout editor;
   private Button inputButton, outputButton, modeSpectrum, modeWave;
-  private final Button[] tabs = new Button[4], monitors = new Button[4];
+  private final Button[] monitors = new Button[4];
   private TextView indicator;
   private Button fft;
-  private int selectedTab;
   private static final int SURFACE = 0xff1c2225, EDGE = 0xff394144, GREEN = 0xff277c41;
   private int tap;
   private String message = "Stopped";
@@ -66,6 +74,7 @@ public class Main extends Activity {
     b.setStateListAnimator(null);
     selectStyle(b, false, false);
     b.setOnClickListener(v -> action.run());
+    attachHelp(b,s);
     return b;
   }
 
@@ -158,6 +167,7 @@ public class Main extends Activity {
   public void onCreate(Bundle state) {
     super.onCreate(state);
     SettingsStore.load(this, settings);
+    files=new CaptureFiles(this,state);
     setVolumeControlStream(AudioManager.STREAM_MUSIC);
     getWindow().setStatusBarColor(INK);
     getWindow().setNavigationBarColor(INK);
@@ -203,11 +213,18 @@ public class Main extends Activity {
     segment(routes, inputButton, 1, 33);
     segment(routes, outputButton, 1, 33);
     root.addView(routes);
+    LinearLayout transport=row();
+    segment(transport,button("Audio stack",this::audioStack),1,30);
+    record=button("Record",this::record);segment(transport,record,1,30);
+    segment(transport,button("Recordings",files::choose),1,30);
+    root.addView(transport);
+    attachHelp(inputButton,"Input");attachHelp(outputButton,"Output");
     status = label(message, 10, MUTED);
     status.setSingleLine();
     status.setEllipsize(android.text.TextUtils.TruncateAt.END);
     root.addView(status);
     scope = new Scope(this, settings);
+    scope.compact=new CurveEditor(this);
     LinearLayout before = row();
     before.addView(heading("Before filter"), new LinearLayout.LayoutParams(0, -2, 1));
     modeSpectrum = button("Spectrum", () -> displayMode(false));
@@ -222,7 +239,8 @@ public class Main extends Activity {
     card.setBackground(surface(0xff171c1f, 9));
     root.addView(card, new LinearLayout.LayoutParams(-1, 0, 1.27f));
     LinearLayout header = row();
-    Switch sub = new Switch(this);
+    Switch sub = subtraction = new Switch(this);
+    attachHelp(sub,"FFT subtraction");
     sub.setText("FFT subtraction  ");
     sub.setTextSize(14);
     sub.setChecked(settings.subtract);
@@ -232,7 +250,10 @@ public class Main extends Activity {
         button(
             "Learn noise",
             () -> {
-              if (session != null) session.dsp.learnRequested = true;
+              if(session!=null){
+                settings.manualNoise=null;
+                if(session.dsp.continuous) session.dsp.continuous=false; else session.dsp.learnRequested=true;
+              }
             });
     header.addView(learn, new LinearLayout.LayoutParams(dp(78), dp(28)));
     fft = button("FFT " + settings.fftSize, this::advanced);
@@ -241,16 +262,12 @@ public class Main extends Activity {
     profile = label("", 10, MUTED);
     card.addView(profile);
     LinearLayout strip = row();
-    String[] tabNames = {"EQ", "Gate", "Band-pass", "Gain"};
-    for (int i = 0; i < 4; i++) {
-      int n = i;
-      tabs[i] = button(tabNames[i], () -> showTab(n));
-      segment(strip, tabs[i], 1, 25);
-    }
+    targetButton=button("Noise print ▾",this::pickTarget);
+    segment(strip,targetButton,1.3f,28);
+    segment(strip,button("Tools",this::toolsMenu),1,28);
+    segment(strip,button("Expand",this::expand),1,28);
     card.addView(strip);
-    editor = column();
-    card.addView(editor, new LinearLayout.LayoutParams(-1, 0, 1));
-    showTab(0);
+    card.addView(scope.compact,new LinearLayout.LayoutParams(-1,0,1));
     Button filters = button("Filters", this::filters);
     LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, dp(30));
     flp.setMargins(0, dp(3), 0, dp(2));
@@ -270,23 +287,6 @@ public class Main extends Activity {
     chooseMonitor(0);
     root.addView(monitor);
     refresh();
-  }
-
-  private void showTab(int n) {
-    selectedTab = n;
-    for (int i = 0; i < 4; i++) selectStyle(tabs[i], i == n, false);
-    editor.removeAllViews();
-    if (n == 0) {
-      editor.addView(scope.eq, new LinearLayout.LayoutParams(-1, -1));
-      return;
-    }
-    ScrollView sc = new ScrollView(this);
-    LinearLayout box = column();
-    sc.addView(box);
-    editor.addView(sc);
-    if (n == 1) gateControls(box);
-    else if (n == 2) bandControls(box);
-    else gainControls(box);
   }
 
   private final Runnable tick =
@@ -337,13 +337,20 @@ public class Main extends Activity {
     updateLabel(outputButton, "Output · " + out.split(" · ", 2)[0] + " ▾");
     updateLabel(start, s == null ? "Start" : "Stop");
     start.setEnabled(s == null || active);
-    learn.setEnabled(active && !s.route.startsWith("Opening") && s.dsp.remaining == 0);
+    learn.setEnabled(active && !s.route.startsWith("Opening") && (s.dsp.remaining==0 || s.dsp.continuous));
+    updateLabel(learn,active && s.dsp.continuous ? "Freeze print":"Learn noise");
+    record.setEnabled(active && !s.route.startsWith("Opening"));
+    updateLabel(record,active && s.wantRecording ? "Stop rec":"Record");
+    if(active && s.recorder!=null && s.wantRecording) updateLabel(status,s.route+" · REC "+s.recorder.frames/48000+" s");
+    else if(active && !s.recordStatus.isEmpty()) updateLabel(status,s.route+" · "+s.recordStatus);
     String msg = "Capture background only to learn its spectrum.";
-    if (active && s.dsp.remaining > 0)
+    if(active && s.dsp.continuous) msg="Building noise print · tap Freeze print to finish";
+    else if (active && s.dsp.remaining > 0)
       msg =
           "Learning background   "
               + (100 - 100 * s.dsp.remaining / Math.max(1, s.dsp.learningFrames))
               + "%";
+    else if (settings.manualNoise!=null) msg="Manual noise print   ·   "+settings.amount+"% strength";
     else if (active && s.dsp.profiled)
       msg = "Noise profile ready   ·   " + settings.amount + "% subtraction strength";
     if (active && s.profileWriteFailed) msg = "Profile active · saving to device failed";
@@ -395,6 +402,7 @@ public class Main extends Activity {
                 runOnUiThread(
                     () -> {
                       if (session != s) return;
+                      previousSession=s;
                       session = null;
                       message = msg;
                       getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -489,7 +497,7 @@ public class Main extends Activity {
     w.setTextSize(16);
     w.setChecked(val);
     w.setOnCheckedChangeListener(action);
-    box.addView(w);
+    attachHelp(w,name); box.addView(helpRow(w,name));
   }
 
   private SeekBar slider(
@@ -502,7 +510,7 @@ public class Main extends Activity {
       boolean log,
       IntConsumer change) {
     TextView title = label(name + "   " + value + unit, 14, TEXT);
-    box.addView(title);
+    box.addView(helpRow(title,name));
     SeekBar bar = new SeekBar(this);
     bar.setMax(log ? 100 : high - low);
     bar.setProgress(
@@ -534,7 +542,7 @@ public class Main extends Activity {
       int[] values,
       int current,
       IntConsumer change) {
-    box.addView(label(title, 14, TEXT));
+    box.addView(helpRow(label(title,14,TEXT),title));
     Spinner pick = new Spinner(this);
     int index = 0;
     for (int i = 0; i < values.length; i++) if (values[i] == current) index = i;
@@ -555,6 +563,7 @@ public class Main extends Activity {
 
   private void advanced() {
     int startingSize = settings.fftSize, startingOverlap = settings.overlapChoice;
+    boolean startingFir=settings.fir, startingStereo=settings.stereoFilter;
     LinearLayout box = dialogBox();
     ScrollView scroll = new ScrollView(this);
     scroll.addView(box);
@@ -577,9 +586,9 @@ public class Main extends Activity {
         box,
         "FFT length",
         new String[] {
-          "1024 · 46.9 Hz/bin", "2048 · 23.4 Hz/bin", "4096 · 11.7 Hz/bin", "8192 · 5.9 Hz/bin"
+          "128", "256", "512", "1024 · 46.9 Hz/bin", "2048 · 23.4 Hz/bin", "4096 · 11.7 Hz/bin", "8192 · 5.9 Hz/bin","16384 · 2.93 Hz/bin","32768 · 1.46 Hz/bin"
         },
-        new int[] {1024, 2048, 4096, 8192},
+        new int[] {128,256,512,1024,2048,4096,8192,16384,32768},
         settings.fftSize,
         v -> settings.fftSize = v);
     choice(
@@ -597,6 +606,8 @@ public class Main extends Activity {
                 + " analysis windows use separate profiles.",
             12,
             MUTED));
+    flag(box,"Reduce artifacts (FIR)",settings.fir,(b,v)->settings.fir=v);
+    flag(box,"Convolve L/R",settings.stereoFilter,(b,v)->settings.stereoFilter=v);
     box.addView(heading("Noise profile"));
     choice(
         box,
@@ -745,7 +756,7 @@ public class Main extends Activity {
               scope.redraw();
               if (session != null
                   && (startingSize != settings.fftSize
-                      || startingOverlap != settings.overlapChoice)) {
+                      || startingFir!=settings.fir || startingStereo!=settings.stereoFilter || startingOverlap != settings.overlapChoice)) {
                 restart = true;
                 stop();
               }
@@ -756,8 +767,11 @@ public class Main extends Activity {
   private void filters() {
     LinearLayout box = dialogBox();
     ScrollView scroll = new ScrollView(this);
-    scroll.addView(box);
+    scroll.setTag("filter-scroll"); scroll.addView(box);
+    resetButton(box,"Subtraction",this::resetSubtraction);
+    box.addView(button("Clear noise print",this::clearPrint));
     slider(box, "Noise subtraction", "%", 0, 250, settings.amount, false, v -> settings.amount = v);
+    resetButton(box,"Mains notch",()->{settings.mainsHz=0;settings.harmonics=1;settings.notchQ=30;});
     choice(
         box,
         "Mains notch",
@@ -775,6 +789,7 @@ public class Main extends Activity {
         false,
         v -> settings.harmonics = v);
     slider(box, "Notch Q", "", 5, 80, settings.notchQ, false, v -> settings.notchQ = v);
+    resetButton(box,"Rumble",()->settings.rumbleHz=0);
     slider(
         box,
         "Rumble high-pass · 0 off",
@@ -784,15 +799,25 @@ public class Main extends Activity {
         settings.rumbleHz,
         false,
         v -> settings.rumbleHz = v);
+    resetButton(box,"Band-pass",()->{settings.band=false;settings.lower=35;settings.upper=6000;});
     bandControls(box);
+    resetButton(box,"EQ",()->resetCurve(1));
     eqControls(box);
+    resetButton(box,"RMS gate",()->{settings.gate=false;settings.threshold=-55;settings.gateAttack=4;settings.gateRelease=45;});
     gateControls(box);
+    resetButton(box,"Spectral gate",()->resetCurve(2));
+    flag(box,"Spectral gate",settings.spectralGate,(b,v)->settings.spectralGate=v);
+    slider(box,"Spectral gate floor"," dB",-100,0,settings.gateFloor,false,v->settings.gateFloor=v);
+    resetButton(box,"Compressor",()->resetCurve(3));
+    flag(box,"Spectral compressor",settings.compress,(b,v)->settings.compress=v);
+    slider(box,"Ratio (hundredths to one)","",10,10000,settings.ratio100,true,v->settings.ratio100=v);
+    resetButton(box,"Gain",()->settings.gain=0);
     gainControls(box);
-    new AlertDialog.Builder(this)
+    filtersDialog=new AlertDialog.Builder(this)
         .setTitle("Filters")
         .setView(scroll)
         .setPositiveButton("Done", null)
-        .setOnDismissListener(d -> showTab(selectedTab))
+        .setOnDismissListener(d -> {SettingsStore.save(this,settings);scope.redraw();})
         .show();
   }
 
@@ -830,9 +855,13 @@ public class Main extends Activity {
   }
 
   private void eqControls(LinearLayout box) {
-    slider(box, "EQ · Low", " dB", -15, 15, settings.bass, false, v -> settings.bass = v);
-    slider(box, "EQ · Mid", " dB", -15, 15, settings.mid, false, v -> settings.mid = v);
-    slider(box, "EQ · High", " dB", -15, 15, settings.treble, false, v -> settings.treble = v);
+    box.addView(button("EQ presets",()->presets(1)));
+    for(float hz:SpectralCurve.EQ_HZ){
+      String name="EQ · "+hz+" Hz";
+      slider(box,name," dB",-30,30,(int)Math.round(settings.equalizer().at(hz)),false,v->{
+        settings.eq=settings.equalizer().point(hz,v);scope.redraw();
+      });
+    }
   }
 
   private void gateControls(LinearLayout box) {
@@ -861,5 +890,196 @@ public class Main extends Activity {
 
   private void gainControls(LinearLayout box) {
     slider(box, "Amplifier", " dB", -24, 36, settings.gain, false, v -> settings.gain = v);
+  }
+
+  void notice(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
+  void remember(){
+    undo[target]=target==0?settings.manualNoise:curve();canUndo[target]=true;
+  }
+  SpectralCurve curve(){
+    if(target==1)return settings.equalizer();
+    if(target==2)return settings.gateCurve;
+    if(target==3)return settings.compCurve;
+    if(settings.manualNoise!=null)return settings.manualNoise;
+    Processor dsp=scope.processor;
+    SpectralCurve print=dsp==null?null:dsp.measured;
+    return print==null?EMPTY_NOISE:print;
+  }
+  void setCurve(SpectralCurve c){applyCurve(target,c);}
+  private void applyCurve(int which,SpectralCurve c){
+    switch(which){
+      case 0:settings.manualNoise=c;break;
+      case 1:settings.eq=c;break;
+      case 2:settings.gateCurve=c;break;
+      case 3:settings.compCurve=c;break;
+    }
+    scope.redraw();
+  }
+  private void resetCurve(int which){
+    if(which==0){clearPrint();return;}
+    if(which==1){settings.bass=settings.mid=settings.treble=0;settings.eq=null;}
+    if(which==2){settings.gateCurve=SpectralCurve.flat(-60);settings.gateFloor=-80;settings.spectralGate=false;}
+    if(which==3){settings.compCurve=SpectralCurve.flat(-24);settings.ratio100=200;settings.compress=false;}
+    scope.redraw();
+  }
+  private void clearPrint(){
+    Session s=session!=null?session:previousSession;
+    if(s!=null)s.clearNoise();
+    settings.manualNoise=null;canUndo[0]=false;
+    SettingsStore.save(this,settings);refresh();scope.redraw();
+    notice(s==null?"Manual print cleared. Start the input to clear its saved measurement.":"Cleared the manual and selected input noise print");
+  }
+  private void resetSubtraction(){
+    Processor.Settings d=new Processor.Settings();
+    settings.amount=d.amount; settings.depth=d.depth;settings.method=d.method;
+    settings.learnMs=d.learnMs;settings.smoothBins=d.smoothBins;settings.openMs=d.openMs;settings.closeMs=d.closeMs;
+    settings.memoryMs=d.memoryMs;settings.thresholdTenths=d.thresholdTenths;settings.kneeDb=d.kneeDb;
+    settings.protectOnsets=d.protectOnsets;settings.trackNoise=d.trackNoise;settings.trackSeconds=d.trackSeconds;
+    settings.subtract=d.subtract;subtraction.setChecked(settings.subtract);
+  }
+  private void resetButton(LinearLayout box,String name,Runnable change){
+    box.addView(button("Reset "+name,()->{
+      int scrollY=box.getParent() instanceof ScrollView?((ScrollView)box.getParent()).getScrollY():0;
+      change.run();
+      if(filtersDialog!=null) filtersDialog.dismiss();
+      filters();
+      ScrollView next=(ScrollView)filtersDialog.getWindow().getDecorView().findViewWithTag("filter-scroll");
+      if(next!=null)next.post(()->next.scrollTo(0,scrollY));
+    }));
+  }
+  private void pickTarget(){
+    new AlertDialog.Builder(this).setTitle("Edit curve").setSingleChoiceItems(TARGETS,target,(d,i)->{
+      target=i;targetButton.setText(TARGETS[i]+" ▾");scope.redraw();d.dismiss();
+    }).show();
+  }
+  private CurveEditor graph(){return scope.enlarged==null?scope.compact:scope.enlarged;}
+  private void expand(){
+    LinearLayout layout=column();
+    scope.enlarged=new CurveEditor(this);layout.addView(scope.enlarged,new LinearLayout.LayoutParams(-1,0,1));
+    LinearLayout bar=row();
+    segment(bar,button("Curve",this::pickTarget),1,42);segment(bar,button("Tools",this::toolsMenu),1,42);
+    segment(bar,button("Presets",()->presets(target)),1,42);
+    layout.addView(bar);
+    AlertDialog d=new AlertDialog.Builder(this).setView(layout).setPositiveButton("Done",null)
+      .setOnDismissListener(x->{scope.enlarged=null;SettingsStore.save(this,settings);}).create();
+    d.show(); d.getWindow().setLayout(-1,-1);
+  }
+  private void toolsMenu(){
+    String[] tools={"Freehand","Straight points","Smooth points","Move whole curve","Move segment",
+      "Exact point / delete / reset","Undo last edit","Presets","Reset "+TARGETS[target],"Graph options","Build / freeze noise print",
+      "Filter settings","Editing help"};
+    new AlertDialog.Builder(this).setTitle("Curve tools · "+TARGETS[target]).setItems(tools,(d,i)->{
+      if(i<5){
+        editTool=i;
+        if((i==1||i==2) && curve().hz.length>1 && curve().smooth!=(i==2)){
+          remember();setCurve(curve().interpolated(i==2));
+        }
+        notice(HelpText.forOption(tools[i]));scope.redraw();return;
+      }
+      switch(i){
+        case 5:graph().exact();break;
+        case 6:if(canUndo[target]){setCurve(undo[target]);canUndo[target]=false;}else notice("No edit to undo");break;
+        case 7:presets(target);break;
+        case 8:resetCurve(target);break;
+        case 9:graphOptions();break;
+        case 10:
+          if(session==null||session.route.startsWith("Opening")){notice("Start capture and wait for a route first.");break;}
+          if(session.dsp.continuous)session.dsp.continuous=false;
+          else {settings.manualNoise=null;session.dsp.continuous=true;}
+          break;
+        case 11:filters();break;
+        case 12:showHelp("Curve editor");break;
+      }
+    }).show();
+  }
+  private void graphOptions(){
+    LinearLayout box=dialogBox();
+    flag(box,"Show input analysis",settings.analysisIn,(b,v)->settings.analysisIn=v);
+    flag(box,"Show output analysis",settings.analysisOut,(b,v)->settings.analysisOut=v);
+    flag(box,"Lock point frequency",settings.lockHz,(b,v)->settings.lockHz=v);
+    slider(box,"Analysis floor"," dBFS",-160,-20,settings.analysisFloor,false,v->settings.analysisFloor=v);
+    boolean eq=target==1;
+    slider(box,"Graph minimum"," dB",-160,-1,eq?settings.eqLow:settings.graphLow,false,v->{if(eq)settings.eqLow=v;else settings.graphLow=v;});
+    slider(box,"Graph maximum"," dB",0,36,eq?settings.eqHigh:settings.graphHigh,false,v->{if(eq)settings.eqHigh=v;else settings.graphHigh=v;});
+    box.addView(button("FFT and frequency axis",this::advanced));
+    scrollDialog("Graph options",box);
+  }
+  private void scrollDialog(String name,LinearLayout box){
+    ScrollView sc=new ScrollView(this);sc.addView(box);
+    new AlertDialog.Builder(this).setTitle(name).setView(sc).setPositiveButton("Done",null)
+      .setOnDismissListener(d->{SettingsStore.save(this,settings);scope.redraw();}).show();
+  }
+  private void presets(int which){
+    android.content.SharedPreferences store=getSharedPreferences("curves-"+which,0);
+    ArrayList<String> names=new ArrayList<>();
+    String[] factory={"Flat","Low vibration","Speech clarity","High-frequency detail","Midrange isolation"};
+    if(which==1)Collections.addAll(names,factory);
+    int factoryCount=names.size();
+    ArrayList<String> saved=new ArrayList<>(store.getAll().keySet());Collections.sort(saved);
+    for(String name:saved)names.add("Saved · "+name);
+    names.add("Save current as…");
+    new AlertDialog.Builder(this).setTitle(TARGETS[which]+" presets").setItems(names.toArray(new String[0]),(d,i)->{
+      if(i==names.size()-1){
+        EditText title=new EditText(this);title.setSingleLine();title.setHint("Preset name");
+        SpectralCurve selection=which==1?settings.equalizer():curve();
+        new AlertDialog.Builder(this).setTitle("Save curve preset").setView(title).setNegativeButton("Cancel",null)
+          .setPositiveButton("Save",(x,y)->{
+            String name=title.getText().toString().trim();
+            if(name.isEmpty()){notice("Enter a preset name");return;}
+            Runnable save=()->{store.edit().putString(name,SettingsStore.encode(selection)).apply();notice("Saved "+name);};
+            if(store.contains(name))new AlertDialog.Builder(this).setMessage("Replace "+name+"?").setNegativeButton("Cancel",null).setPositiveButton("Replace",(z,w)->save.run()).show();
+            else save.run();
+          }).show();
+      }else{
+        SpectralCurve c;
+        if(i<factoryCount){
+          float[][] g={{0,0,0,0,0,0,0,0,0,0},{6,5,3,0,-2,-4,-6,-8,-10,-12},{-9,-7,-4,-2,0,2,4,3,-2,-5},{-8,-6,-4,-2,0,1,2,4,5,6},{-12,-9,-5,0,3,4,2,-3,-8,-12}};
+          c=SpectralCurve.eq(g[i]);
+        }else c=SettingsStore.decode(store.getString(saved.get(i-factoryCount),null),null);
+        if(c==null){notice("Cannot read preset");return;}
+        if(which==target)remember();
+        applyCurve(which,c);
+        if(filtersDialog!=null && filtersDialog.isShowing()){filtersDialog.dismiss();filters();}
+      }
+    }).show();
+  }
+  private void audioStack(){
+    LinearLayout box=dialogBox();
+    TextView dump=label("",13,TEXT);dump.setTextIsSelectable(true);
+    Runnable snapshot=()->{
+      try{dump.setText(AudioStack.snapshot(this,session!=null?session:previousSession,input,output));}
+      catch(SecurityException e){dump.setText("Android restricted this device query. "+e.getMessage());}
+    };
+    snapshot.run();box.addView(button("Refresh snapshot",snapshot));
+    box.addView(button("Reinitialize audio",()->{
+      if(session!=null){restart=true;stop();}else begin();
+      notice("Opening fresh streams with the selected route and focus settings.");
+    }));
+    flag(box,"Request audio focus",settings.requestFocus,(b,v)->settings.requestFocus=v);
+    choice(box,"Delay between devices",new String[]{"None","50 ms","100 ms","250 ms","500 ms","1 s","2 s"},
+          new int[]{0,50,100,250,500,1000,2000},settings.startupDelay,v->settings.startupDelay=v);
+    box.addView(dump);scrollDialog("Audio stack · static snapshot",box);
+  }
+  private void record(){
+    if(session==null)return;
+    session.wantRecording=!session.wantRecording;refresh();
+  }
+  @Override protected void onSaveInstanceState(Bundle out){
+    super.onSaveInstanceState(out);files.save(out);
+  }
+  @Override protected void onActivityResult(int req,int result,android.content.Intent data){
+    super.onActivityResult(req,result,data);files.result(req,result,data);
+  }
+  void showHelp(String name){
+    new AlertDialog.Builder(this).setTitle(name).setMessage(HelpText.forOption(name)).setPositiveButton("Got it",null).show();
+  }
+  private void attachHelp(View view,String name){
+    if(name.isEmpty())return;
+    view.setOnLongClickListener(v->{showHelp(name);return true;});
+  }
+  private View helpRow(View control,String name){
+    LinearLayout r=row();r.addView(control,new LinearLayout.LayoutParams(0,-2,1));
+    Button h=button("?",()->showHelp(name));h.setContentDescription("Explain "+name);
+    r.addView(h,new LinearLayout.LayoutParams(dp(42),dp(38)));return r;
   }
 }

@@ -2,7 +2,7 @@
  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
  <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
- <application android:icon="@drawable/probe_icon" android:label="FieldProbe" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
+ <application android:icon="@drawable/probe_icon" android:label="${appLabel}" android:allowBackup="false" android:theme="@android:style/Theme.Material.NoActionBar">
   <activity android:name="audio.fieldprobe.Main" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>

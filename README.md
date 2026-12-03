@@ -1,4 +1,4 @@
-# FieldProbe 0.3.1
+# FieldProbe 0.4.0
 
 An offline Android listening instrument for mechanical stethoscopes, contact microphones and inductive pickups connected through a phone-compatible audio interface. Android 7 and newer. No network permission, accounts or plugin host.
 
@@ -6,9 +6,27 @@ An offline Android listening instrument for mechanical stethoscopes, contact mic
 1. Connect the pickup and headphones. Choose **Input** and **Output** at the top. Tap **Start**. The route line reports the active Android devices.
 2. With the wanted sound absent, keep the pickup coupling and input gain steady. Tap **Learn noise** for a two-second reference capture. Learning starts with the first complete FFT window captured after the request, so a sound that just stopped stays out of the profile. FieldProbe saves the result locally.
 3. Choose **After** to listen to the processed signal or **Before** to hear the time-aligned input. **Diff** auditions input minus final output. With other filters flat, this lets you hear what noise removal took away. Switch **FFT subtraction** off and on for a direct comparison.
-4. **Spectrum / Waveform** changes both gold traces together. Both waterfalls keep scrolling. Tap a waterfall to align the time cursor across panels. The middle EQ handles are draggable. **Filters** sits immediately above the lower display. The top-right menu and the FFT button open **Advanced**.
+4. **Spectrum / Waveform** changes both gold traces together. Both waterfalls keep scrolling. Tap a waterfall to align the time cursor across panels. The middle panel opens on the actual noise print. Both waterfalls put the newest sample time at the top and frequency across the width. **Filters** sits immediately above the lower display. The top-right menu and the FFT button open **Advanced**.
 
-## Removing a profile
+## Editing a spectrum
+
+The green line is the noise reference, EQ response, spectral gate threshold or compressor threshold selected in the middle panel. Input and output overlays use blue and gold. The violet trace shows the background estimate when drift tracking is enabled. Editor dB limits and the live analysis floor are independent. **Expand** gives the editor the screen.
+
+**Tools** offers freehand drawing, straight or smooth points, segment nudging and whole-curve level shifts. Hold a point for numeric Hz/dB entry, deletion or reset. Enable frequency lock for vertical drags. EQ starts with ten octave bands and accepts extra points. Presets include Flat, Low vibration, Speech clarity, High-frequency detail and Midrange isolation. All four curve types support named local presets. A manual noise print travels with the settings across inputs. Timed or continuous learning replaces the manual print with a device-specific measurement. Clear removes the manual print and the measurement for the selected running or last-used input/FFT combination.
+
+Enable spectral gating and compression in **Filters**. The green curve sets a separate threshold for each FFT bin. The ratio control reads 200 for 2:1, 100 for unity and 50 for 0.5:1 expansion. A separate full-band RMS gate is available. The optional FIR path tapers and limits each measured impulse response before linear overlap-add convolution. **Convolve L/R** weights the left spectrum with the normalized right magnitude. This cross-synthesis mode requires a stereo capture route. These algorithms are FieldProbe implementations. ReaFIR binary presets, the historical 0.x algorithm and DAW automation are outside the app's file and host interfaces.
+
+Tap **?** beside a setting or hold a main-screen button for help. Reset buttons in Filters affect one section at a time. Clear noise print is separate from resetting subtraction settings.
+
+## Routes and recording
+
+**Audio stack** takes a static snapshot of devices, reported rates/channel counts, requested and routed endpoints, stream sessions, focus and underruns. Refresh captures a new snapshot. Reinitialize releases the current streams, finalizes a recording, requests focus if enabled and reapplies preferred devices. Set the delay between capture and playback to 0–2000 ms. Android and attached hardware determine which routes and focus requests succeed.
+
+Start audio and tap **Record**. **Stop rec**, session stop, reinitialization, or leaving the foreground finalizes a 48 kHz stereo PCM16 WAV. Left is the delay-aligned Before stream, right is After. Monitor selection and mute are independent. **Recordings** exports a stereo comparison, either mono channel, or both mono WAVs into one folder. Completed takes stay in the app until exported or app data is removed. Writer overload ends the take at the last continuous block. Each take is limited by the standard RIFF size field.
+
+The Actions preview uses the separate application ID `audio.fieldprobe.preview`, so it can be installed alongside the original app. It has its own settings and recordings. The standard Gradle build continues to use `audio.fieldprobe`.
+
+## Learning a profile
 By default, the app estimates background power per frequency bin, freezes that reference, and uses a decision-directed Wiener gain. A rapid rise above the learned background can open a bin quickly to preserve an onset. Temporal gain smoothing, similarity-weighted neighbour smoothing, a configurable attenuation floor and overlap-add synthesis reduce abrupt gain changes. A frozen reference helps preserve new steady mechanical tones. A weak target sharing the background's spectrum can still be attenuated. Longer FFTs can spread brief events in time.
 
 Three causal methods use the same measured profile:
@@ -21,12 +39,12 @@ The reference contains RMS magnitude, mean log magnitude and log-magnitude stand
 The statistical gate builds on the approach described in [Sainburg and Gentner, 2025](https://doi.org/10.1038/s41598-025-13108-x). FieldProbe's causal gain smoothing and soft knee are implementation choices. For the decision-directed estimator and onset trade-offs, see [Cohen, 2004](https://israelcohen.com/wp-content/uploads/2018/05/icassp04.pdf). No neural model or speech classifier is involved.
 
 ## Filters and controls
-The final signal path is noise-profile removal, broad three-band EQ and optional band-pass in the spectral domain, inverse FFT, rumble high-pass, optional mains notches, RMS gate, digital gain and full-scale clamp. Digital gain cannot recover clipping at the input. The mains filter supports 50 Hz or 60 Hz, one to five harmonics and adjustable Q. It is off initially because those frequencies may be precisely what the coil is looking for.
+The final signal path is noise-profile removal, editable frequency-curve EQ and optional band-pass in the spectral domain, inverse FFT, rumble high-pass, optional mains notches, RMS gate, digital gain and full-scale clamp. Digital gain cannot recover clipping at the input. The mains filter supports 50 Hz or 60 Hz, one to five harmonics and adjustable Q. It is off initially because those frequencies may be precisely what the coil is looking for.
 
-**Advanced** exposes FFT length (1024–8192), automatic or manual overlap (2×, 4×, 8×), denoising method, strength, depth, profile duration, transition times, bin smoothing, estimator memory, onset protection, statistical threshold/knee and drift tracking. The plots have adjustable frequency limits, linear/log scale, dB range, colour palette, history, analysis window and update rate. Waveform span, shared auto-range and manual display gain are adjustable. Filter settings persist. Mute is the initial listening mode.
+**Advanced** exposes FFT length (128–32768), automatic or manual overlap (2×, 4×, 8×), denoising method, strength, depth, profile duration, transition times, bin smoothing, estimator memory, onset protection, statistical threshold/knee and drift tracking. The plots have adjustable frequency limits, linear/log scale, dB range, colour palette, history, analysis window and update rate. Waveform span, shared auto-range and manual display gain are adjustable. Filter settings persist. Mute is the initial listening mode.
 
 ## Timing and device behaviour
-Audio is mono 16-bit PCM at 48 kHz. Baseline FFT length is 4096, giving 11.72 Hz bin spacing. At startup, automatic mode times representative DSP blocks and selects 8×, 4× or 2× overlap with a scheduling margin. More overlap gives more frequent gain updates. FFT length controls time/frequency resolution and can be set independently. The STFT alignment delay is (FFT length − hop length) / 48000 seconds, plus device and buffering latency. Both monitor taps share that alignment delay.
+Audio uses 16-bit PCM at 48 kHz. Convolve L/R requests stereo input and monitors the left channel filtered by the right-channel magnitude spectrum. Baseline FFT length is 4096, giving 11.72 Hz bin spacing. At startup, automatic mode times representative DSP blocks and selects 8×, 4× or 2× overlap with a scheduling margin. More overlap gives more frequent gain updates. FFT length controls time/frequency resolution and can be set independently. The STFT alignment delay is (FFT length − hop length) / 48000 seconds, plus device and buffering latency. Both monitor taps share that alignment delay.
 
 The plots run on a separate worker with a bounded audio-block queue. A busy display can drop visual data and reduce automatic refresh rate. Plot history is driven by sample time. A display queue gap clears stale history. Advanced reports the active transform, recent DSP processing load and Android's playback underrun count. Those figures help assess a particular handset.
 
@@ -38,9 +56,10 @@ Open the project in Android Studio, or use JDK 17, Android SDK 35 and the includ
 Run the pure Java DSP checks independently of Android:
 ```sh
 mkdir -p build/check
-javac -d build/check app/src/main/java/audio/fieldprobe/{Processor,Biquads}.java tests/*.java
+javac -d build/check app/src/main/java/audio/fieldprobe/{Processor,Biquads,FirBank,SpectralCurve,WavTake}.java tests/*.java
 java -cp build/check audio.fieldprobe.ProcessorCheck
 java -cp build/check audio.fieldprobe.QualityCheck
+java -cp build/check audio.fieldprobe.EditorCheck
 ```
 
 At 4096 points and 4× overlap the mixed-signal check learns 50 Hz hum plus seeded white noise, then introduces a 997 Hz tone and repeated 10 ms damped 3.1 kHz bursts. Values below give output/input gain for each measured component. Burst gain uses projection against the known clean burst. The RMS measurement covers a background-only interval.
