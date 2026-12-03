@@ -328,7 +328,7 @@ public class Main extends Activity {
   void refresh() {
     Session s = session;
     boolean active = s != null && s.running;
-    updateLabel(status, s == null ? message : active ? s.route : "Closing streams…");
+    String statusLine = s == null ? message : active ? s.route : "Closing streams…";
     indicator.setTextColor(active ? MINT : MUTED);
     String in = deviceLabel(input), out = deviceLabel(output);
     if (active && s.route.contains("  →  ")) {
@@ -348,9 +348,9 @@ public class Main extends Activity {
     updateLabel(record, active && s.wantRecording ? "Stop rec" : "Record");
     WavTake take = active ? s.recorder : null;
     if (active && take != null && s.wantRecording)
-      updateLabel(status, s.route + " · REC " + take.frames / 48000 + " s");
-    else if (active && !s.recordStatus.isEmpty())
-      updateLabel(status, s.route + " · " + s.recordStatus);
+      statusLine = s.route + " · REC " + take.frames / 48000 + " s";
+    else if (active && !s.recordStatus.isEmpty()) statusLine = s.route + " · " + s.recordStatus;
+    updateLabel(status, statusLine);
     String msg = "Capture background only to learn its spectrum.";
     if (active && s.dsp.continuous) msg = "Building noise print · tap Freeze print to finish";
     else if (active && s.dsp.remaining > 0)
@@ -1145,7 +1145,8 @@ public class Main extends Activity {
       "Graph options",
       "Build / freeze noise print",
       "Filter settings",
-      "Editing help"
+      "Editing help",
+      "Processing presets"
     };
     new AlertDialog.Builder(this)
         .setTitle("Curve tools · " + TARGETS[target])
@@ -1197,6 +1198,9 @@ public class Main extends Activity {
                   break;
                 case 12:
                   showHelp("Curve editor");
+                  break;
+                case 13:
+                  processingPresets();
                   break;
               }
             })
@@ -1342,6 +1346,83 @@ public class Main extends Activity {
         .show();
   }
 
+  private void processingPresets() {
+    android.content.SharedPreferences index = getSharedPreferences("processing-presets", 0);
+    ArrayList<String> names = new ArrayList<>(index.getAll().keySet());
+    Collections.sort(names);
+    names.add("Save current setup…");
+    new AlertDialog.Builder(this)
+        .setTitle("Processing presets")
+        .setItems(
+            names.toArray(new String[0]),
+            (dialog, i) -> {
+              if (i == names.size() - 1) {
+                EditText label = new EditText(this);
+                label.setSingleLine();
+                label.setHint("Preset name");
+                new AlertDialog.Builder(this)
+                    .setTitle("Save processing setup")
+                    .setView(label)
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton(
+                        "Save",
+                        (d, w) -> {
+                          String name = label.getText().toString().trim();
+                          if (name.isEmpty()) {
+                            notice("Enter a preset name");
+                            return;
+                          }
+                          Runnable save =
+                              () -> {
+                                String key =
+                                    "chain-"
+                                        + android.util.Base64.encodeToString(
+                                            name.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                            android.util.Base64.NO_WRAP
+                                                | android.util.Base64.URL_SAFE);
+                                android.content.SharedPreferences preset =
+                                    getSharedPreferences(key, 0);
+                                SpectralCurve print = settings.manualNoise;
+                                if (print == null && scope.processor != null)
+                                  print = scope.processor.measured;
+                                SettingsStore.write(preset.edit().clear(), settings, print);
+                                index.edit().putString(name, key).apply();
+                                notice("Saved " + name);
+                              };
+                          if (index.contains(name))
+                            new AlertDialog.Builder(this)
+                                .setMessage("Replace " + name + "?")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Replace", (a, b) -> save.run())
+                                .show();
+                          else save.run();
+                        })
+                    .show();
+              } else {
+                String key = index.getString(names.get(i), null);
+                if (key == null) return;
+                boolean oldFocus = settings.requestFocus;
+                int oldDelay = settings.startupDelay;
+                boolean active = session != null;
+                SettingsStore.read(getSharedPreferences(key, 0), settings);
+                settings.requestFocus = oldFocus;
+                settings.startupDelay = oldDelay;
+                subtraction.setChecked(settings.subtract);
+                displayMode(settings.viewWave);
+                Arrays.fill(canUndo, false);
+                SettingsStore.save(this, settings);
+                if (active) {
+                  restart = true;
+                  stop();
+                }
+                refresh();
+                scope.redraw();
+                notice("Loaded " + names.get(i));
+              }
+            })
+        .show();
+  }
+
   private void audioStack() {
     LinearLayout box = dialogBox();
     TextView dump = label("", 13, TEXT);
@@ -1357,7 +1438,22 @@ public class Main extends Activity {
           }
         };
     snapshot.run();
-    box.addView(button("Refresh snapshot", snapshot));
+    LinearLayout snapshots = row();
+    segment(snapshots, button("Refresh snapshot", snapshot), 1, 38);
+    segment(
+        snapshots,
+        button(
+            "Copy snapshot",
+            () -> {
+              getSystemService(android.content.ClipboardManager.class)
+                  .setPrimaryClip(
+                      android.content.ClipData.newPlainText(
+                          "FieldProbe audio stack", dump.getText()));
+              notice("Audio stack copied");
+            }),
+        1,
+        38);
+    box.addView(snapshots);
     box.addView(
         button(
             "Reinitialize audio",

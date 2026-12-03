@@ -30,7 +30,8 @@ final class Scope {
   private final float density;
   private static final int GOLD = 0xffffc53f, GRID = 0xff2c373c, TYPE = 0xffb7c0c2;
   private static final int[] HZ = {100, 1000, 10000};
-  private int head;
+  private int head, historyWrite;
+  private final Path tracePath = new Path();
   private float waveformRange = 1;
 
   Scope(Context c, Processor.Settings settings) {
@@ -133,6 +134,7 @@ final class Scope {
   synchronized void reset() {
     head = 0;
     waveformRange = 1;
+    historyWrite = 0;
     for (int j = 0; j < 2; j++) {
       maps[j].eraseColor(palette[0]);
       Arrays.fill(hist[j], 0);
@@ -158,13 +160,19 @@ final class Scope {
     int advance = (int) Math.min(HISTORY, Math.max(0, nextColumn - drawColumn));
     int samples =
         Math.max(POINTS, Math.min(hist[0].length, (int) (settings.waveMs * .001 * Processor.RATE)));
+    int nextWrite = (historyWrite + dsp.H) % hist[0].length;
     for (int j = 0; j < 2; j++) {
       float[] h = hist[j], hop = j == 0 ? raw : out;
       if (gap) Arrays.fill(h, 0);
-      System.arraycopy(h, dsp.H, h, 0, h.length - dsp.H);
-      System.arraycopy(hop, 0, h, h.length - dsp.H, dsp.H);
+      int first = Math.min(dsp.H, h.length - historyWrite);
+      System.arraycopy(hop, 0, h, historyWrite, first);
+      if (first < dsp.H) System.arraycopy(hop, first, h, 0, dsp.H - first);
       if (!draw) continue;
-      for (int i = 0; i < n; i++) r[i] = h[h.length - n + i] * window[i];
+      int index = (nextWrite + h.length - n) % h.length;
+      for (int i = 0; i < n; i++) {
+        r[i] = h[index++] * window[i];
+        if (index == h.length) index = 0;
+      }
       Arrays.fill(v, 0);
       dsp.fft(r, v, false);
       for (int y = 0; y < bands; y++) {
@@ -180,7 +188,7 @@ final class Scope {
       for (int x = 0; x < POINTS; x++) {
         float low = 1, high = -1;
         for (int k = x * samples / POINTS; k < (x + 1) * samples / POINTS; k++) {
-          float value = h[h.length - samples + k];
+          float value = h[(nextWrite + h.length - samples + k) % h.length];
           low = Math.min(low, value);
           high = Math.max(high, value);
         }
@@ -188,6 +196,7 @@ final class Scope {
         peaks[j][2 * x + 1] = high;
       }
     }
+    historyWrite = nextWrite;
     if (draw) {
       float peak = .001f;
       for (float[] channel : peaks)
@@ -237,13 +246,16 @@ final class Scope {
   private void trace(Canvas c, int j, float l, float t, float w, float h, int color) {
     p.setColor(color);
     p.setStrokeWidth(dp(1.1f));
-    for (int i = 1; i < bands; i++)
-      c.drawLine(
-          l + w * (i - 1) / (bands - 1),
-          t - h * Math.max(-settings.dbRange, spectrum[j][i - 1]) / settings.dbRange,
-          l + w * i / (bands - 1),
-          t - h * Math.max(-settings.dbRange, spectrum[j][i]) / settings.dbRange,
-          p);
+    tracePath.rewind();
+    for (int i = 0; i < bands; i++) {
+      float xx = l + w * i / (bands - 1),
+          yy = t - h * Math.max(-settings.dbRange, spectrum[j][i]) / settings.dbRange;
+      if (i == 0) tracePath.moveTo(xx, yy);
+      else tracePath.lineTo(xx, yy);
+    }
+    p.setStyle(Paint.Style.STROKE);
+    c.drawPath(tracePath, p);
+    p.setStyle(Paint.Style.FILL);
     p.setStrokeWidth(1);
   }
 

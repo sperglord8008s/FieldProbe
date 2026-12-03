@@ -22,7 +22,10 @@ final class SettingsStore {
   }
 
   static void load(Context c, Processor.Settings s) {
-    SharedPreferences p = c.getSharedPreferences("dsp-options", 0);
+    read(c.getSharedPreferences("dsp-options", 0), s);
+  }
+
+  static void read(SharedPreferences p, Processor.Settings s) {
     s.spectralGate = p.getBoolean("spectralGate", s.spectralGate);
     s.compress = p.getBoolean("compress", s.compress);
     s.stereoFilter = p.getBoolean("stereoFilter", s.stereoFilter);
@@ -39,8 +42,8 @@ final class SettingsStore {
     s.graphHigh = p.getInt("graphHigh", s.graphHigh);
     s.eqLow = p.getInt("eqLow", s.eqLow);
     s.eqHigh = p.getInt("eqHigh", s.eqHigh);
-    s.eq = decode(p.getString("eq", null), s.eq);
-    s.manualNoise = decode(p.getString("manualNoise", null), s.manualNoise);
+    s.eq = decode(p.getString("eq", null), null);
+    s.manualNoise = decode(p.getString("manualNoise", null), null);
     s.gateCurve = decode(p.getString("gateCurve", null), s.gateCurve);
     s.compCurve = decode(p.getString("compCurve", null), s.compCurve);
     s.subtract = p.getBoolean("subtract", s.subtract);
@@ -89,7 +92,10 @@ final class SettingsStore {
   }
 
   static void save(Context c, Processor.Settings s) {
-    SharedPreferences.Editor p = c.getSharedPreferences("dsp-options", 0).edit();
+    write(c.getSharedPreferences("dsp-options", 0).edit(), s, s.manualNoise);
+  }
+
+  static void write(SharedPreferences.Editor p, Processor.Settings s, SpectralCurve print) {
     p.putBoolean("subtract", s.subtract);
     p.putBoolean("band", s.band);
     p.putBoolean("gate", s.gate);
@@ -150,7 +156,7 @@ final class SettingsStore {
     p.putInt("eqLow", s.eqLow);
     p.putInt("eqHigh", s.eqHigh);
     p.putString("eq", encode(s.eq));
-    p.putString("manualNoise", encode(s.manualNoise));
+    p.putString("manualNoise", encode(print));
     p.putString("gateCurve", encode(s.gateCurve));
     p.putString("compCurve", encode(s.compCurve));
     p.apply();

@@ -9,9 +9,8 @@ import java.util.concurrent.TimeUnit;
  * writer.
  */
 final class WavTake extends Thread {
-  private final ArrayBlockingQueue<byte[]> free = new ArrayBlockingQueue<>(32),
-      ready = new ArrayBlockingQueue<>(32);
-  private final File temporary, destination;
+  private final ArrayBlockingQueue<byte[]> free, ready;
+  private final File directory;
   private final int hop;
   private volatile boolean closing;
   volatile String error;
@@ -19,19 +18,12 @@ final class WavTake extends Thread {
 
   WavTake(File directory, int hop) throws IOException {
     super("FieldProbe WAV writer");
-    if (!directory.isDirectory() && !directory.mkdirs())
-      throw new IOException("Cannot open recordings directory");
-    temporary =
-        File.createTempFile(
-            "FieldProbe-"
-                + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
-                    .format(new java.util.Date())
-                + "-",
-            ".partial",
-            directory);
-    destination = new File(directory, temporary.getName().replace(".partial", ".wav"));
+    this.directory = directory;
     this.hop = hop;
-    for (int i = 0; i < 32; i++) free.add(new byte[hop * 4]);
+    int blocks = Math.max(4, (48000 + hop - 1) / hop);
+    free = new ArrayBlockingQueue<>(blocks);
+    ready = new ArrayBlockingQueue<>(blocks);
+    for (int i = 0; i < blocks; i++) free.add(new byte[hop * 4]);
   }
 
   static int pcm(float value) {
@@ -79,6 +71,17 @@ final class WavTake extends Thread {
 
   public void run() {
     try {
+      if (!directory.isDirectory() && !directory.mkdirs())
+        throw new IOException("Cannot open recordings directory");
+      File temporary =
+          File.createTempFile(
+              "FieldProbe-"
+                  + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                      .format(new java.util.Date())
+                  + "-",
+              ".partial",
+              directory);
+      File destination = new File(directory, temporary.getName().replace(".partial", ".wav"));
       try (RandomAccessFile f = new RandomAccessFile(temporary, "rw")) {
         header(f, 0, 2);
         try {

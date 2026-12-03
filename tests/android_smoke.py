@@ -1,11 +1,10 @@
 """Exercise the installed preview through its visible controls on an Android emulator."""
-import os
 import re
 import subprocess
 import time
 import wave
 import xml.etree.ElementTree as ET
-from pathlib import Path
+from io import BytesIO
 
 APP = "audio.fieldprobe.preview"
 
@@ -24,13 +23,14 @@ def locate(text, attr="text", timeout=20):
     while time.monotonic() < end:
         nodes = list(screen().iter("node"))
         for node in nodes:
-            if node.get(attr) == text and node.get("enabled") == "true":
+            if node.get(attr, "").casefold() == text.casefold() and node.get("enabled") == "true":
                 return list(map(int, re.findall(r"\d+", node.get("bounds"))))
         time.sleep(.25)
     raise RuntimeError(f"{text!r} unavailable: {[n.get('text') for n in nodes if n.get('text')]}")
 
 
 def tap(text, attr="text"):
+    print("Tap", text, flush=True)
     x1, y1, x2, y2 = locate(text, attr)
     adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
 
@@ -73,7 +73,6 @@ def main():
     names = adb("shell", "run-as", APP, "ls", "files/takes").splitlines()
     take = next(n for n in names if n.endswith(".wav"))
     data = subprocess.check_output(["adb", "exec-out", "run-as", APP, "cat", "files/takes/" + take])
-    from io import BytesIO
     with wave.open(BytesIO(data)) as wav:
         assert (wav.getnchannels(), wav.getframerate(), wav.getsampwidth()) == (2, 48000, 2)
         assert wav.getnframes() >= 24000
@@ -81,4 +80,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        print(adb("logcat","-d","-t","400","AndroidRuntime:E","AudioRecord:E","AudioTrack:E","*:S"))
+        raise

@@ -236,7 +236,10 @@ final class CurveEditor extends View {
                     || v < -180
                     || v > 36) throw new NumberFormatException();
                 main.remember();
-                main.setCurve(main.curve().without(current, current).point(f, v));
+                SpectralCurve c = main.curve();
+                if (c.hz.length == 0)
+                  c = c.point(1, (float) c.at(1)).point(24000, (float) c.at(24000));
+                main.setCurve(c.without(current, current).point(f, v));
                 selected = f;
               } catch (NumberFormatException e) {
                 main.notice("Use 1–24000 Hz and −180 to +36 dB.");
@@ -257,7 +260,7 @@ final class CurveEditor extends View {
         lastX = xx;
         lastY = yy;
         selected = nearest(original, xx, yy);
-        previousHz = selected > 0 ? selected : f;
+        previousHz = toolAtDown != 0 && selected > 0 ? selected : f;
         main.remember();
         postDelayed(inspector, 550);
         return true;
