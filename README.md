@@ -1,10 +1,10 @@
-# FieldProbe 0.3.0
+# FieldProbe 0.3.1
 
 An offline Android listening instrument for mechanical stethoscopes, contact microphones and inductive pickups connected through a phone-compatible audio interface. Android 7 and newer. No network permission, accounts or plugin host.
 
 ## First listen
 1. Connect the pickup and headphones. Choose **Input** and **Output** at the top. Tap **Start**. The route line reports the active Android devices.
-2. With the wanted sound absent, keep the pickup coupling and input gain steady. Tap **Learn noise** for a two-second reference capture. FieldProbe saves it locally.
+2. With the wanted sound absent, keep the pickup coupling and input gain steady. Tap **Learn noise** for a two-second reference capture. Learning starts with the first complete FFT window captured after the request, so a sound that just stopped stays out of the profile. FieldProbe saves the result locally.
 3. Choose **After** to listen to the processed signal or **Before** to hear the time-aligned input. **Diff** auditions input minus final output. With other filters flat, this lets you hear what noise removal took away. Switch **FFT subtraction** off and on for a direct comparison.
 4. **Spectrum / Waveform** changes both gold traces together. Both waterfalls keep scrolling. Tap a waterfall to align the time cursor across panels. The middle EQ handles are draggable. **Filters** sits immediately above the lower display. The top-right menu and the FFT button open **Advanced**.
 
@@ -33,7 +33,7 @@ The plots run on a separate worker with a bounded audio-block queue. A busy disp
 Capture requests Android's unprocessed source when advertised, then voice recognition as the default alternative. Bluetooth call routing requires Android 12+ and uses the communication source. Device combinations depend on Android and the attached hardware. Changing devices reopens both streams. A detected route change stops the session. Leaving the foreground releases audio.
 
 ## Build and regression checks
-Open the project in Android Studio, or use JDK 17, Android SDK 35 and the included Gradle 8.9 wrapper. Run `./gradlew assembleDebug`. The supplied development APK is signed and upgrades the earlier FieldProbe build.
+Open the project in Android Studio, or use JDK 17, Android SDK 35 and the included Gradle 8.9 wrapper. Run `./gradlew assembleDebug`. The debug APK is written to `app/build/outputs/apk/debug/`. Installing over an existing copy requires the same signing key.
 
 Run the pure Java DSP checks independently of Android:
 ```sh

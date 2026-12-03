@@ -62,7 +62,7 @@ final class Processor {
   final float[] raw, out;
   volatile int remaining;
   volatile boolean profiled, learnRequested;
-  private int warmed;
+  private int learningWarmup;
   private double gateGain = 1, amplifier = 1;
   private int oldBass = 999, oldMid, oldTreble, oldLower, oldUpper;
 
@@ -173,7 +173,6 @@ final class Processor {
     Arrays.fill(im, 0);
     fft(re, im, false);
     refreshCurve();
-    warmed = Math.min(overlaps, warmed + 1);
     if (learnRequested) {
       learnRequested = false;
       Arrays.fill(sum, 0);
@@ -181,8 +180,11 @@ final class Processor {
       Arrays.fill(moment, 0);
       learningFrames = Math.max(1, (int) Math.ceil(settings.learnMs * .001 * RATE / H));
       remaining = learningFrames;
+      // The current FFT still contains older audio until a full window has arrived.
+      learningWarmup = overlaps - 1;
     }
-    boolean learning = remaining > 0 && warmed >= overlaps;
+    boolean learning = remaining > 0 && learningWarmup == 0;
+    if (learningWarmup > 0) learningWarmup--;
     double strength = settings.subtract && profiled ? settings.amount / 100.0 : 0;
     double memory = Math.exp(-1000.0 * H / (RATE * Math.max(.1, settings.memoryMs)));
     double follow = 1 - Math.exp(-H / (double) (RATE * settings.trackSeconds));

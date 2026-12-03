@@ -101,6 +101,26 @@ public class QualityCheck {
     return phase >= R / 100 ? 0 : .22 * Math.exp(-phase / 120.) * sine(3100, n);
   }
 
+  static void learnAfterRequest() {
+    for (int overlap : new int[] {2, 4, 8}) {
+      Processor.Settings s = new Processor.Settings();
+      s.learnMs = 250;
+      Processor p = new Processor(s, overlap);
+      short[] block = new short[p.H];
+      java.util.Arrays.fill(block, (short) 24000);
+      for (int hop = 0; hop < overlap; hop++) p.process(block);
+
+      // The signal stops exactly when learning starts. Every learned bin should be silent.
+      java.util.Arrays.fill(block, (short) 0);
+      p.learnRequested = true;
+      p.process(block);
+      while (p.remaining > 0) p.process(block);
+      ProcessorCheck.require(p.profiled, "New profile available");
+      for (double rms : p.noise)
+        ProcessorCheck.require(rms == 0, "Pre-request signal in profile at " + overlap + "x overlap");
+    }
+  }
+
   static void notches() {
     Processor.Settings s = new Processor.Settings();
     s.mainsHz = 50;
@@ -124,6 +144,7 @@ public class QualityCheck {
 
   public static void main(String[] args) {
     exactReconstruction();
+    learnAfterRequest();
     notches();
     for (int m = 0; m < 3; m++) mixedSignal(m);
   }
