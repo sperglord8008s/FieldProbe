@@ -1,0 +1,54 @@
+# FieldProbe 0.3.0
+
+An offline Android listening instrument for mechanical stethoscopes, contact microphones and inductive pickups connected through a phone-compatible audio interface. Android 7 and newer. No network permission, accounts or plugin host.
+
+## First listen
+1. Connect the pickup and headphones. Choose **Input** and **Output** at the top. Tap **Start**. The route line reports the active Android devices.
+2. With the wanted sound absent, keep the pickup coupling and input gain steady. Tap **Learn noise** for a two-second reference capture. FieldProbe saves it locally.
+3. Choose **After** to listen to the processed signal or **Before** to hear the time-aligned input. **Diff** auditions input minus final output. With other filters flat, this lets you hear what noise removal took away. Switch **FFT subtraction** off and on for a direct comparison.
+4. **Spectrum / Waveform** changes both gold traces together. Both waterfalls keep scrolling. Tap a waterfall to align the time cursor across panels. The middle EQ handles are draggable. **Filters** sits immediately above the lower display. The top-right menu and the FFT button open **Advanced**.
+
+## Removing a profile
+By default, the app estimates background power per frequency bin, freezes that reference, and uses a decision-directed Wiener gain. A rapid rise above the learned background can open a bin quickly to preserve an onset. Temporal gain smoothing, similarity-weighted neighbour smoothing, a configurable attenuation floor and overlap-add synthesis reduce abrupt gain changes. A frozen reference helps preserve new steady mechanical tones. A weak target sharing the background's spectrum can still be attenuated. Longer FFTs can spread brief events in time.
+
+Three causal methods use the same measured profile:
+- **Decision-directed Wiener** estimates wanted-to-background power using the current frame and the preceding estimate. This is the default for a first listen.
+- **Smoothed spectral subtraction** subtracts the learned RMS magnitude scaled by the requested strength. This is a useful baseline for direct listening comparisons.
+- **Statistical spectral gate** learns the mean and standard deviation of log magnitude per bin, opens above a configurable threshold, and uses a soft knee. This adapts the threshold to the variability of each part of the background.
+
+The reference contains RMS magnitude, mean log magnitude and log-magnitude standard deviation. Optional slow tracking is bounded to ±3 dB around the original background power and updates only eligible low-energy bins. Tracking affects the current session. Relearn whenever you change the transducer, coupling or input gain. The saved profile key uses Android's input identity, FFT length and analysis-window family. Relearn after upgrading from 0.1 or 0.2.
+
+The statistical gate builds on the approach described in [Sainburg and Gentner, 2025](https://doi.org/10.1038/s41598-025-13108-x). FieldProbe's causal gain smoothing and soft knee are implementation choices. For the decision-directed estimator and onset trade-offs, see [Cohen, 2004](https://israelcohen.com/wp-content/uploads/2018/05/icassp04.pdf). No neural model or speech classifier is involved.
+
+## Filters and controls
+The final signal path is noise-profile removal, broad three-band EQ and optional band-pass in the spectral domain, inverse FFT, rumble high-pass, optional mains notches, RMS gate, digital gain and full-scale clamp. Digital gain cannot recover clipping at the input. The mains filter supports 50 Hz or 60 Hz, one to five harmonics and adjustable Q. It is off initially because those frequencies may be precisely what the coil is looking for.
+
+**Advanced** exposes FFT length (1024–8192), automatic or manual overlap (2×, 4×, 8×), denoising method, strength, depth, profile duration, transition times, bin smoothing, estimator memory, onset protection, statistical threshold/knee and drift tracking. The plots have adjustable frequency limits, linear/log scale, dB range, colour palette, history, analysis window and update rate. Waveform span, shared auto-range and manual display gain are adjustable. Filter settings persist. Mute is the initial listening mode.
+
+## Timing and device behaviour
+Audio is mono 16-bit PCM at 48 kHz. Baseline FFT length is 4096, giving 11.72 Hz bin spacing. At startup, automatic mode times representative DSP blocks and selects 8×, 4× or 2× overlap with a scheduling margin. More overlap gives more frequent gain updates. FFT length controls time/frequency resolution and can be set independently. The STFT alignment delay is (FFT length − hop length) / 48000 seconds, plus device and buffering latency. Both monitor taps share that alignment delay.
+
+The plots run on a separate worker with a bounded audio-block queue. A busy display can drop visual data and reduce automatic refresh rate. Plot history is driven by sample time. A display queue gap clears stale history. Advanced reports the active transform, recent DSP processing load and Android's playback underrun count. Those figures help assess a particular handset.
+
+Capture requests Android's unprocessed source when advertised, then voice recognition as the default alternative. Bluetooth call routing requires Android 12+ and uses the communication source. Device combinations depend on Android and the attached hardware. Changing devices reopens both streams. A detected route change stops the session. Leaving the foreground releases audio.
+
+## Build and regression checks
+Open the project in Android Studio, or use JDK 17, Android SDK 35 and the included Gradle 8.9 wrapper. Run `./gradlew assembleDebug`. The supplied development APK is signed and upgrades the earlier FieldProbe build.
+
+Run the pure Java DSP checks independently of Android:
+```sh
+mkdir -p build/check
+javac -d build/check app/src/main/java/audio/fieldprobe/{Processor,Biquads}.java tests/*.java
+java -cp build/check audio.fieldprobe.ProcessorCheck
+java -cp build/check audio.fieldprobe.QualityCheck
+```
+
+At 4096 points and 4× overlap the mixed-signal check learns 50 Hz hum plus seeded white noise, then introduces a 997 Hz tone and repeated 10 ms damped 3.1 kHz bursts. Values below give output/input gain for each measured component. Burst gain uses projection against the known clean burst. The RMS measurement covers a background-only interval.
+
+| Method | 50 Hz | Background RMS | 997 Hz | Burst |
+|---|---:|---:|---:|---:|
+| Decision-directed Wiener | −20.00 dB | −19.38 dB | −0.04 dB | −0.57 dB |
+| Smoothed subtraction | −19.96 dB | −18.99 dB | −0.15 dB | −1.16 dB |
+| Statistical gate | −20.00 dB | −19.89 dB | −0.02 dB | −0.69 dB |
+
+Other checks cover bypass reconstruction for every supported FFT/overlap pair, notch selectivity, gain, EQ, gate and band-pass response. The synthetic tests do not establish freedom from audible artifacts, a comparison with ReaFIR, calibrated physical measurements or performance on a particular phone.
