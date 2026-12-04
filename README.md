@@ -1,3 +1,5 @@
+
+<img width="1080" height="2238" alt="Screenshot_20261205-055142" src="https://github.com/user-attachments/assets/d84df461-146b-466f-b1c9-dae977098996" />
 # FieldProbe 0.4.0
 
 An offline Android listening instrument for mechanical stethoscopes, contact microphones and inductive pickups connected through a phone-compatible audio interface. Android 7 and newer. No network permission, accounts or plugin host.
@@ -71,3 +73,9 @@ At 4096 points and 4× overlap the mixed-signal check learns 50 Hz hum plus seed
 | Statistical gate | −20.00 dB | −19.89 dB | −0.02 dB | −0.69 dB |
 
 Other checks cover bypass reconstruction for every supported FFT/overlap pair, notch selectivity, gain, EQ, gate and band-pass response. The synthetic tests do not establish freedom from audible artifacts, a comparison with ReaFIR, calibrated physical measurements or performance on a particular phone.
+<img width="1080" height="2400" alt="Screenshot_20261205-055153" src="https://github.com/user-attachments/assets/ec88b2d0-884e-4327-9d84-ac2e8bf22f07" />
+<img width="1080" height="2400" alt="Screenshot_20261205-055221" src="https://github.com/user-attachments/assets/96b547ea-2589-4a07-81bf-f49fab3ae2fb" />
+<img width="1080" height="2400" alt="Screenshot_20261205-055234" src="https://github.com/user-attachments/assets/48cb575b-0653-4ac4-b16a-56ef43e9440e" />
+<img width="1080" height="2400" alt="Screenshot_20261205-055246" src="https://github.com/user-attachments/assets/e7edb838-6505-4a9e-9e17-9f7c5f0a38ef" />
+<img width="1080" height="2400" alt="Screenshot_20261205-055305" src="https://github.com/user-attachments/assets/993fa69b-776c-4a0c-9300-016bb2c42eea" />
+
